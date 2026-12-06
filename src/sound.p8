@@ -1,8 +1,8 @@
 ; Sound: the original's 4-channel mixer (maclib/Mac_Sound.cpp) feeding VERA PCM.
 ; 8-bit signed mono samples live in banked RAM: the full set from bank 64 on 1 MB+ machines,
 ; a smaller set at half the sample rate in banks 59-63 on a 512 KB machine.
-; The mixer is fed from the main loop: update() works out from the 60 Hz jiffy clock how many
-; samples have played since the last call and mixes that many more.
+; The mixer is fed from the main loop: update() tops the VERA PCM FIFO up whenever it is less
+; than a quarter full.
 
 sound {
     %option ignore_unused
@@ -45,16 +45,11 @@ sound {
     const ubyte PAUSE = 136
 
     const ubyte NUM_CH = 4
-    const ubyte MAX_JIFFIES = 12          ; never mix more than 12/60 s at once
 
     bool enabled
     bool full_set
     ubyte volume = 8                      ; 0-8 like the original's sound level; 8 = loudest
     ubyte[9] vera_volume = [0, 4, 6, 8, 10, 11, 12, 14, 15]
-    ubyte per_jiffy_int                   ; samples per 1/60 s, 8.8 fixed point
-    ubyte per_jiffy_frac
-    ubyte acc_frac
-    uword last_jiffy
 
     ; channel state (read and written by the assembly mixer)
     ubyte[NUM_CH] ch_on
@@ -102,16 +97,6 @@ sound {
         }
         cx16.VERA_AUDIO_RATE = 0
         cx16.VERA_AUDIO_CTRL = %10000000 | vera_volume[volume]    ; reset FIFO, 8-bit mono
-        if full_set {
-            ; 11062.5 Hz = 184.375 samples per jiffy
-            per_jiffy_int = 184
-            per_jiffy_frac = 96
-        } else {
-            ; 5722 Hz = 95.37 samples per jiffy
-            per_jiffy_int = 95
-            per_jiffy_frac = 94
-        }
-        acc_frac = 0
         mix_lo[0] = 0                         ; (the mixer scratch is otherwise only used from assembly)
         mix_hi[0] = 0
         mix_n = 0
@@ -119,15 +104,12 @@ sound {
         mix_o = 0
         mix_run = 0
         mix_t = 0
-        ; a little silence first so the FIFO never runs dry between frames
-        repeat (per_jiffy_int as uword) * 3
-            cx16.VERA_AUDIO_DATA = 0
         if full_set
             cx16.VERA_AUDIO_RATE = assets.SND_FULL_RATE
         else
             cx16.VERA_AUDIO_RATE = assets.SND_LITE_RATE
-        last_jiffy = cbm.RDTIM16()
         enabled = true
+        update()                              ; fill the FIFO to start with
     }
 
     sub set_volume(ubyte v) {
@@ -238,28 +220,19 @@ sound {
 
     ; ---------------------------------------------------------------- mixing
 
+    const ubyte AFLOW = %00001000            ; VERA_ISR: the PCM FIFO is less than 1/4 full
+    const ubyte BLOCK = 128
+
     sub update() {
-        ; mix as many samples as have played since the last call
+        ; Keep the 4K PCM FIFO at least a quarter full (1024 samples, about 1/10 s at 11 kHz).
+        ; VERA's AFLOW flag says when it has dropped below that, so a slow game frame never
+        ; lets it run dry (an empty FIFO crackles on real hardware).
         if not enabled
             return
-        uword now = cbm.RDTIM16()
-        uword elapsed = now - last_jiffy
-        last_jiffy = now
-        if elapsed == 0
-            return
-        if elapsed > MAX_JIFFIES
-            elapsed = MAX_JIFFIES
-        uword fr = elapsed * per_jiffy_frac + acc_frac
-        acc_frac = lsb(fr)
-        uword total = elapsed * per_jiffy_int + msb(fr)
-        while total != 0 {
-            if (cx16.VERA_AUDIO_CTRL & $80) != 0
-                break                         ; FIFO full: we are ahead, skip the rest
-            ubyte n = 255
-            if total < 255
-                n = lsb(total)
-            mix_block(n)
-            total -= n
+        ubyte blocks = 0
+        while (cx16.VERA_ISR & AFLOW) != 0 and blocks < 10 {
+            mix_block(BLOCK)
+            blocks++
             ; looping sounds (the thruster) start over when they end
             ubyte c
             for c in 0 to NUM_CH-1 {
