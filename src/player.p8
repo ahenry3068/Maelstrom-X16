@@ -199,13 +199,13 @@ player {
         }
 
         ; air brakes, if a prize gave them to us
-        if input.down[input.K_BRAKE] and (special & SP_BRAKES) != 0 {
+        if input.held(input.K_BRAKE) and (special & SP_BRAKES) != 0 {
             xvec = brake(xvec)
             yvec = brake(yvec)
         }
 
         ; thrust: Accelerate(gVelocityTable[phase]) with the VEL_MAX clamp
-        thrusting = input.down[input.K_THRUST]
+        thrusting = input.held(input.K_THRUST)
         if thrusting and not was_thrusting
             sound.play_on(sound.THRUSTER, 1, 3, true)      ; loops on channel 3 while thrusting
         else if was_thrusting and not thrusting
@@ -217,7 +217,7 @@ player {
         }
 
         ; one shot per press of the fire key, or a stream of them with machine guns
-        if input.down[input.K_FIRE] {
+        if input.held(input.K_FIRE) {
             if not was_shooting or (special & SP_GUNS) != 0 {
                 make_shot(0)
                 sound.play(sound.SHOT, 2)
@@ -233,12 +233,12 @@ player {
 
         ; rotation
         ubyte old_phase = phase
-        if input.down[input.K_RIGHT] {
+        if input.held(input.K_RIGHT) {
             phase++
             if phase == assets.SHIP_FRAMES
                 phase = 0
         }
-        if input.down[input.K_LEFT] {
+        if input.held(input.K_LEFT) {
             if phase == 0
                 phase = assets.SHIP_FRAMES - 1
             else
@@ -253,7 +253,7 @@ player {
             auto_shield--
             shielded = true
             was_shielded = true
-        } else if input.down[input.K_SHIELD] {
+        } else if input.held(input.K_SHIELD) {
             if shield_level != 0 {
                 if not was_shielded {
                     sound.play(sound.SHIELD_ON, 1)

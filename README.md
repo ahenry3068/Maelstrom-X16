@@ -35,8 +35,20 @@ Default keys (change them with **C** on the title screen):
 | P | pause |
 | Esc | abort the game |
 
+SNES-style gamepads (any of pads 1-4) work alongside the keyboard, mapped like the original's
+joystick support:
+
+| Pad | Action |
+| --- | --- |
+| D-pad left / right | turn |
+| D-pad up | thrust |
+| D-pad down | air brakes (with the power-up) |
+| B or Y | fire |
+| A or X | shield |
+| Start | pause; in the menus, Start / B / A act as Return |
+
 Title screen: **P** play, **C** controls, **Z** zap the high scores, **A** about, **Q** quit,
-**0** / **8** volume down / up. High scores are saved to `maelstrom.hi`, keys and volume to
+**0**-**8** set the sound volume (top row or keypad). High scores are saved to `maelstrom.hi`, keys and volume to
 `maelstrom.cfg`.
 
 ## Building
@@ -85,6 +97,7 @@ The converted game data in `bin/` is included. To regenerate it from the origina
 - [x] Power-ups: machine guns, air brakes, triple fire, long range, luck, shields, freeze, nova blast
 - [x] Fades between screens, the Ambrosia splash and intro picture while loading, the three
       full-size About pages (with page 2's animated objects)
+- [x] Gamepad support (SNES-style pads through the KERNAL)
 - [ ] The original fonts
 
 ## Repository layout

@@ -149,11 +149,14 @@ screens {
 
     sub wait_menu_key() -> ubyte {
         input.set_mode(input.MODE_MENU)
+        void input.menu_pad_key()               ; ignore a button still held from before
         ubyte k = 0
         while k == 0 {
             sys.waitvsync()
             sound.update()
             k = input.take_menu_key()
+            if k == 0
+                k = input.menu_pad_key()
         }
         return k
     }
@@ -541,6 +544,8 @@ screens {
                 if page == PIC_ABOUT2
                     about2_animate()
                 k = input.take_menu_key()
+                if k == 0
+                    k = input.menu_pad_key()
             }
             video.fade_out()
             if k != input.KEY_ENTER and k != input.KEY_KP_ENTER {

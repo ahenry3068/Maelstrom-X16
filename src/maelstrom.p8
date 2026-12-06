@@ -173,6 +173,7 @@ main {
             obj.push_sprites()
             sound.update()
 
+            input.poll_joystick()
             if input.take(input.K_QUIT)
                 return
             if input.take(input.K_PAUSE) {

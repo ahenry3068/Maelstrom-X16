@@ -70,6 +70,9 @@ input {
     ubyte[NUM_KEYS] default_keys = [26, 61, 83, 84, 89, 79, 16, 110]
     ubyte[NUM_KEYS] keymap = [26, 61, 83, 84, 89, 79, 16, 110]
     bool[NUM_KEYS] down
+    bool[NUM_KEYS] joy_down     ; the same controls from SNES-style pads 1-4
+    bool joy_start              ; Start was down at the last poll (menus)
+    bool joy_button             ; a face button was down at the last poll (menus)
     bool[NUM_KEYS] pressed      ; set on key-down, cleared by the game when it consumes the press
     bool enter_pressed
     ubyte mode
@@ -116,9 +119,75 @@ input {
         for k in 0 to NUM_KEYS-1 {
             down[k] = false
             pressed[k] = false
+            joy_down[k] = false
         }
         enter_pressed = false
         menu_key = 0
+    }
+
+    sub held(ubyte k) -> bool {
+        ; a control held on the keyboard or on a gamepad
+        return down[k] or joy_down[k]
+    }
+
+    ; ---------------------------------------------------------------- gamepads
+
+    sub read_pads() -> uword {
+        ; buttons of pads 1-4 together, 1 = pressed (not the keyboard joystick, pad 0)
+        ; low byte: B Y Select Start Up Down Left Right, high byte: A X L R
+        uword all = $ffff
+        ubyte n
+        for n in 1 to 4
+            all &= pad_state(n)
+        return ~all
+    }
+
+    asmsub pad_state(ubyte pad @A) -> uword @AY {
+        ; KERNAL joystick_get: buttons 0 = pressed, $ffff when no pad is plugged in
+        %asm {{
+            jsr  cx16.joystick_get
+            cpy  #0
+            beq  +
+            lda  #$ff
+            ldx  #$ff
++           phx
+            ply
+            rts
+        }}
+    }
+
+    sub poll_joystick() {
+        ; once per game frame: the pads drive the same controls as the keys (controls.cpp:
+        ; stick turns and thrusts, button 1 fires, button 2 shields)
+        uword j = read_pads()
+        ubyte lo = lsb(j)
+        ubyte hi = msb(j)
+        joy_set(K_RIGHT, (lo & %00000001) != 0)
+        joy_set(K_LEFT, (lo & %00000010) != 0)
+        joy_set(K_BRAKE, (lo & %00000100) != 0)
+        joy_set(K_THRUST, (lo & %00001000) != 0)
+        joy_set(K_PAUSE, (lo & %00010000) != 0)
+        joy_set(K_FIRE, (lo & %11000000) != 0)            ; B or Y
+        joy_set(K_SHIELD, (hi & %11000000) != 0)          ; A or X
+    }
+
+    sub joy_set(ubyte k, bool now) {
+        if now and not joy_down[k]
+            pressed[k] = true
+        joy_down[k] = now
+    }
+
+    sub menu_pad_key() -> ubyte {
+        ; in menus Start, B or A act as Enter (play, next About page); 0 = nothing new
+        uword j = read_pads()
+        bool start = (lsb(j) & %00010000) != 0
+        bool button = (lsb(j) & %10000000) != 0 or (msb(j) & %10000000) != 0
+        ubyte k = 0
+        if (start and not joy_start) or (button and not joy_button)
+            k = KEY_ENTER
+        joy_start = start
+        joy_button = button
+        return k
     }
 
     sub take(ubyte k) -> bool {
