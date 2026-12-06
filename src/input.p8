@@ -37,6 +37,24 @@ input {
     const ubyte KEY_C = 48
     const ubyte KEY_N = 51
     const ubyte KEY_ESC = 110
+    const ubyte KEY_KP0 = 99
+    const ubyte KEY_KP8 = 96
+    const ubyte KEY_KP_ENTER = 108
+
+    ; keypad 1-8 keynums, in order
+    ubyte[8] keypad_digits = [93, 98, 103, 92, 97, 102, 91, 96]
+
+    sub digit_of(ubyte k) -> ubyte {
+        ; 1-8 from either the top row or the keypad, 0 if neither
+        if k >= KEY_1 and k <= KEY_8
+            return k - KEY_1 + 1
+        ubyte d
+        for d in 0 to 7 {
+            if keypad_digits[d] == k
+                return d + 1
+        }
+        return 0
+    }
 
     ; defaults: P, Space, Up, Down, Right, Left, Tab, Esc
     ubyte[NUM_KEYS] default_keys = [26, 61, 83, 84, 89, 79, 16, 110]

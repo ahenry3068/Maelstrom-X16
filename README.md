@@ -67,6 +67,11 @@ The converted game data in `bin/` is included. To regenerate it from the origina
   set at 11 kHz in banks 64-113 on 1 MB+ machines, a reduced set in banks 60-63 otherwise.
 - **Title pictures:** 8bpp tiles on layer 0, loaded into the rock VRAM while the menus are
   shown; starting a game reloads the game data.
+- **Full-size pictures:** the splash and the three About pages have at most 7 colours, so they
+  are shown at the original 512x384 as 64x64 4bpp sprites (up to 48 of them, 96 KB). The
+  91-colour intro picture is shown as a 320x240 8bpp bitmap with VERA scaling the display 2x.
+- **Fades:** the palette steps towards black or towards a target palette held in RAM; the
+  routine is adapted from Anthony W. Henry's VIDKIT (MIT No Attribution).
 - **Physics:** 12.4 fixed point at 30 logic frames per second, with the velocity, thrust and
   shot tables from the original `init.cpp`.
 
@@ -78,7 +83,9 @@ The converted game data in `bin/` is included. To regenerate it from the origina
 - [x] Enemy ships, homing mines, steel rocks, vortexes, novas, damaged ships, prizes,
       multipliers, bonuses
 - [x] Power-ups: machine guns, air brakes, triple fire, long range, luck, shields, freeze, nova blast
-- [ ] The original fonts and the full-screen About pictures
+- [x] Fades between screens, the Ambrosia splash and intro picture while loading, the three
+      full-size About pages (with page 2's animated objects)
+- [ ] The original fonts
 
 ## Repository layout
 

@@ -1,4 +1,4 @@
-; Maelstrom for the Commander X16 -- milestone 4
+; Maelstrom for the Commander X16 -- milestone 5
 ; 640x480: text/tile layer for stars and status, VERA sprites for everything else.
 ; Game rules follow the original netlogic/ code (game.cpp, player.cpp, objects.h).
 ;
@@ -66,17 +66,34 @@ main {
 
     sub start() {
         math.rndseed(cbm.RDTIM16(), $5a17)
-        if not load_assets() {
-            txt.print("asset load failed. run from the folder with pal.bin, rocks.s4, sprvram.bin,\n")
-            txt.print("spr8.bin, thr8.bin and spans.bin\n")
-            return
-        }
-        bool have_sound = sound.load()
+        txt.print("loading maelstrom...\n")
         input.load_config()
         scores.load()
-        video.setup_screen()
-        if have_sound
+        video.setup_screen()                ; black until the first fade in
+        if not video.load_palette("pal.bin", 0) {
+            video.restore_screen()
+            txt.print("can't find pal.bin. run maelstrom from the folder with its data files.\n")
+            return
+        }
+
+        ; the Ambrosia splash while the game graphics load (at least 2 seconds)
+        uword shown = cbm.RDTIM16()
+        screens.splash()
+        if not load_assets() {
+            video.restore_screen()
+            txt.print("asset load failed: spr8.bin, thr8.bin and spans.bin are needed.\n")
+            return
+        }
+        while cbm.RDTIM16() - shown < 120
+            sys.waitvsync()
+
+        ; the intro picture while the sounds load
+        screens.intro_start()
+        if sound.load()
             sound.start()
+        screens.intro_end()
+
+        game_vram_dirty = true
         player.init_sprites()
         obj.clear_all()
         input.install()
@@ -96,6 +113,7 @@ main {
         }
 
         input.remove()
+        video.fade_out()
         sound.stop()
         video.restore_screen()
         txt.print("thanks for playing maelstrom x16\n")
@@ -104,13 +122,7 @@ main {
     ; ---------------------------------------------------------------- loading
 
     sub load_assets() -> bool {
-        txt.print("loading maelstrom data...\n")
-        if not diskio.vload_raw("pal.bin", 1, $fa00)
-            return false
-        if not diskio.vload_raw("rocks.s4", 0, $0000)
-            return false
-        if not diskio.vload_raw("sprvram.bin", 0, assets.SPRVRAM_BASE)
-            return false
+        ; graphics into banked RAM; the VRAM parts load in prepare_game()
         cx16.rambank(assets.HIRAM_FIRST)
         if diskio.load_raw("spr8.bin", $a000) == 0
             return false
@@ -131,7 +143,7 @@ main {
         if game_vram_dirty {
             void diskio.vload_raw("rocks.s4", 0, $0000)
             void diskio.vload_raw("sprvram.bin", 0, assets.SPRVRAM_BASE)
-            void diskio.vload_raw("pal.bin", 1, $fa00)
+            void video.load_palette("pal.bin", 0)
             game_vram_dirty = false
         }
     }
@@ -285,6 +297,12 @@ main {
             else
                 obj.make_large_rock(rx, 0)
         }
+
+        ; show the new wave, then fade it in
+        player.push_sprites()
+        player.push_icons()
+        obj.push_sprites()
+        video.fade_in()
     }
 
     sub chance(ubyte above) -> bool {
@@ -295,9 +313,11 @@ main {
 
     sub do_bonus() {
         ; DoBonus(): show the wave result and add the bonus to the score
+        sound.halt_all()
+        video.fade_out()
         obj.clear_all()
         player.hide_all()
-        sound.halt_all()
+        video.fade_in()
         sound.play(sound.RIFF, 6)
 
         video.put_text(31, 25, sc:"wave ", assets.COLOR_WHITE)
@@ -335,6 +355,7 @@ main {
             }
         }
         wait_frames(60)
+        video.fade_out()
         video.clear_rows(24, 9)
         init_stars_redraw()
     }

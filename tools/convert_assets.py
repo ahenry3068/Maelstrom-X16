@@ -16,6 +16,9 @@ Outputs (into ../bin and ../src):
     bin/sndfull.bin all 35 sounds, signed 8-bit PCM at 11063 Hz (hiram from bank 64, needs 1 MB+)
     bin/sndlite.bin the most important sounds at 5722 Hz (hiram banks 59-63, fits 512 KB)
     bin/NAME.til    title images as 8bpp 8x8 tiles; NAME.pal their colours (logo, gameover, zap)
+    bin/NAME.spr    splash and About pages as 64x64 4bpp sprite blocks; NAME.pal their colours
+    bin/about2x.bin About page 2's spinning rock frames and icons
+    bin/intro.bin   the intro picture shrunk to a 320x240 8bpp bitmap; intro.pal its colours
     src/assets.p8   generated Prog8 constants and tables
     report.txt      colour statistics per sprite set
 
@@ -73,6 +76,13 @@ SND_LITE_BYTES = 4 * 8192
 SND_FIRST_ID = 100
 # title images: (resource id, output name, screen column, screen row) -- tile-aligned placement
 IMAGES = [(129, "logo", 9, 7), (128, "gameover", 21, 16), (102, "zap", 23, 26)]
+# full-size pictures as 64x64 4bpp sprite blocks (palette bank 14): (id, name, mask rect or None)
+BLOCK_PICTURES = [(999, "splash", None), (133, "about1", None), (134, "about2", None),
+                  (135, "about3", (166, 282, 338, 62))]   # page 3: the original blanks its port credit here
+BLOCK_PAL_BANK = 14
+ABOUT_ROCK_STEP = 5          # page 2's spinning rock uses every 5th big-rock frame
+# page 2 icons, in the original's order: shield, brakes / long, triple / guns, luck
+ABOUT_ICONS = [137, 129, 136, 135, 128, 133]
 IMAGE_PAL_FIRST = 8          # palette slots 8..223 hold an image's colours while it is shown (after the UI colours)
 IMAGE_PAL_LAST = 223
 # X16 keynum names (x16-rom inc/keycode.inc), shown on the controls screen
@@ -278,6 +288,64 @@ def to_screencodes(text):
     return bytes(out)
 
 
+def convert_blocks(path, mask_rect):
+    """Picture -> (block data, palette bytes, cols, rows, block map). 64x64 4bpp blocks in
+    reading order, all-black blocks left out (map entry 255). Colour 0 = black."""
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    if mask_rect:
+        x0, y0, w0, h0 = mask_rect
+        for yy in range(y0, y0 + h0):
+            for xx in range(x0, x0 + w0):
+                im.putpixel((xx, yy), (0, 0, 0))
+    w, h = im.size
+    cols, rows = (w + 63) // 64, (h + 63) // 64
+    colours = sorted({q12(im.getpixel((x, y))) for x in range(w) for y in range(h)} - {(0, 0, 0)})
+    if len(colours) > 15:
+        sys.exit(f"{path}: {len(colours)} colours, too many for 4bpp")
+    nib = {c: i + 1 for i, c in enumerate(colours)}
+    data = bytearray()
+    bmap = []
+    for by in range(rows):
+        for bx in range(cols):
+            blk = bytearray()
+            for y in range(64):
+                for x in range(0, 64, 2):
+                    v = []
+                    for dx in (0, 1):
+                        X, Y = bx * 64 + x + dx, by * 64 + y
+                        c = q12(im.getpixel((X, Y))) if X < w and Y < h else (0, 0, 0)
+                        v.append(0 if c == (0, 0, 0) else nib[c])
+                    blk.append((v[0] << 4) | v[1])
+            if any(blk):
+                bmap.append(len(data) // 2048)
+                data += blk
+            else:
+                bmap.append(255)
+    palb = bytearray()
+    for r, g, b in colours:
+        palb += bytes([(g << 4) | b, r])
+    return bytes(data), bytes(palb), cols, rows, bmap
+
+
+def convert_bitmap_320(path, pal_first, pal_last):
+    """Picture shrunk to 320x240 (8bpp bitmap) with its own palette from slot pal_first."""
+    from PIL import Image
+    im = Image.open(path).convert("RGB").resize((320, 240), Image.LANCZOS)
+    n = pal_last - pal_first + 1
+    q = im.quantize(colors=n, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    pal = q.getpalette()[:n * 3]
+    used = sorted(set(q.getpixel((x, y)) for x in range(320) for y in range(240)))
+    remap = {}
+    palb = bytearray()
+    for k, idx in enumerate(used):
+        r, g, b = q12(tuple(pal[idx * 3:idx * 3 + 3]))
+        remap[idx] = pal_first + k
+        palb += bytes([(g << 4) | b, r])
+    data = bytes(remap[q.getpixel((x, y))] for y in range(240) for x in range(320))
+    return data, bytes(palb), len(used)
+
+
 def parse_table(src, name):
     """Parse `name[i].h = expr;` / `.v` assignments from init.cpp into a list of (h, v)."""
     hs, vs = {}, {}
@@ -464,6 +532,43 @@ def main():
         image_info.append((name, col, row, wt, ht))
         report.append(f"{name}.til/.pal: {wt}x{ht} tiles, {len(tiles)} bytes, {npal} colours")
 
+    # ---- full-size pictures as sprite blocks, page 2 extras, intro bitmap
+    block_info = []
+    for rid, name, mask in BLOCK_PICTURES:
+        data, palb, cols, rows, bmap = convert_blocks(os.path.join(ORIG, f"Maelstrom_Titles#{rid}.bmp"), mask)
+        with open(os.path.join(BIN, f"{name}.spr"), "wb") as f:
+            f.write(data)
+        with open(os.path.join(BIN, f"{name}.pal"), "wb") as f:
+            f.write(palb)
+        block_info.append((name, cols, rows, bmap, len(data)))
+        report.append(f"{name}.spr/.pal: {cols}x{rows} blocks, {len(data) // 2048} used, {len(data)} bytes, {len(palb) // 2} colours")
+    # page 2: a spinning rock (every ABOUT_ROCK_STEP-th big-rock frame, rock palette) and six icons
+    a2_end = [b for b in block_info if b[0] == "about2"][0][4]
+    ex = bytearray()
+    rock_sel = list(range(0, len(rock_frames["ROCK1"]), ABOUT_ROCK_STEP))
+    for k in rock_sel:
+        px = rock_frames["ROCK1"][k]
+        for p in range(0, 1024, 2):
+            na = 0 if px[p] is None else rock_nib[q12(mac[px[p]])]
+            nb = 0 if px[p + 1] is None else rock_nib[q12(mac[px[p + 1]])]
+            ex.append((na << 4) | nb)
+    a2_icons = len(ex)
+    for cid in ABOUT_ICONS:
+        raw = open(os.path.join(ORIG, f"Maelstrom_Icon#{cid}.cicn"), "rb").read()
+        pix, msk = raw[4:68], raw[68:76]
+        ex += bytes(to8(pix[i] if (msk[i // 8] >> (7 - i % 8)) & 1 else None) for i in range(64))
+    with open(os.path.join(BIN, "about2x.bin"), "wb") as f:
+        f.write(ex)
+    a2x_vram = a2_end
+    a2_slots = (a2x_vram + len(ex) + 1023) & ~1023
+    report.append(f"about2x.bin: {len(rock_sel)} rock frames + 6 icons at VRAM ${a2x_vram:05X}, object frames from ${a2_slots:05X}")
+    data, palb, ncol = convert_bitmap_320(os.path.join(ORIG, "Maelstrom_Titles#130.bmp"), IMAGE_PAL_FIRST, 223)
+    with open(os.path.join(BIN, "intro.bin"), "wb") as f:
+        f.write(data)
+    with open(os.path.join(BIN, "intro.pal"), "wb") as f:
+        f.write(palb)
+    report.append(f"intro.bin/.pal: 320x240 8bpp, {ncol} colours")
+
     # ---- default high scores from the original Maelstrom-Scores file
     import struct
     sc = open(os.path.join(ORIG, "Maelstrom-Scores"), "rb").read()
@@ -558,6 +663,18 @@ def main():
         u = name.upper()
         o.append(f"    const ubyte {u}_COL = {col}\n    const ubyte {u}_ROW = {row}\n")
         o.append(f"    const ubyte {u}_W = {wt}\n    const ubyte {u}_H = {ht}\n")
+    o.append("\n    ; full-size pictures as 64x64 4bpp sprite blocks: block map gives the block's place in the file, 255 = blank\n")
+    o.append(f"    const ubyte BLOCK_PAL_BANK = {BLOCK_PAL_BANK}\n")
+    for name, cols, rows, bmap, size in block_info:
+        u = name.upper()
+        o.append(f"    const ubyte {u}_COLS = {cols}\n    const ubyte {u}_ROWS = {rows}\n")
+        o.append(p8_array("ubyte", f"{name}_map", bmap, 16))
+    o.append(f"    const uword ABOUT2X_VRAM = ${a2x_vram & 0xFFFF:04x}     ; in VRAM bank {a2x_vram >> 16}\n")
+    o.append(f"    const ubyte ABOUT2X_BANK = {a2x_vram >> 16}\n")
+    o.append(f"    const ubyte ABOUT_ROCK_FRAMES = {len(rock_sel)}\n")
+    o.append(f"    const uword ABOUT_ICONS_OFS = {a2_icons}\n")
+    o.append(f"    const uword ABOUT2_SLOTS = ${a2_slots & 0xFFFF:04x}     ; 1K object frames, VRAM bank {a2_slots >> 16}\n")
+    o.append(f"    const ubyte ABOUT2_SLOTS_BANK = {a2_slots >> 16}\n")
     o.append("\n    ; default high scores (the original Maelstrom-Scores file): 24-byte records of\n")
     o.append("    ; name (15 screen codes + 0), score as 7 decimal digits, wave\n")
     rec = bytearray()

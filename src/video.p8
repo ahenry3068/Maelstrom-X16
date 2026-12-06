@@ -13,6 +13,12 @@ video {
     const ubyte NUM_SLOTS = 44
     bool[NUM_SLOTS] slot_used
 
+    ; the palette the screen should show; while faded the VRAM palette is black and loads
+    ; only go here, so pictures can be set up unseen and then faded in
+    uword pal_master = memory("pal_master", 512, 0)
+    uword pal_black = memory("pal_black", 512, 0)
+    bool faded
+
     ; layer 1 map location, read back from VERA
     ubyte map_bank
     uword map_addr
@@ -46,6 +52,93 @@ video {
             }
         }
         clear_rows(0, 60)
+        sys.memset(pal_black, 512, 0)
+        set_black()
+        ; every sprite hidden, then sprites on (the splash is made of them)
+        hide_sprites(0, 128)
+        cx16.VERA_DC_VIDEO |= %01000000
+    }
+
+    ; ---------------------------------------------------------------- palette and fades
+
+    sub set_black() {
+        ; the screen goes black at once (startup)
+        vera_set(1, $fa00)
+        repeat 512
+            cx16.VERA_DATA0 = 0
+        faded = true
+    }
+
+    sub write_master() {
+        vera_set(1, $fa00)
+        uword i
+        for i in 0 to 511
+            cx16.VERA_DATA0 = @(pal_master + i)
+    }
+
+    sub load_palette(str name, ubyte slot) -> bool {
+        ; a palette file (VERA format, 2 bytes per colour) into the master palette from 'slot'
+        if diskio.load_raw(name, pal_master + (slot as uword) * 2) == 0
+            return false
+        if not faded
+            write_master()
+        return true
+    }
+
+    sub fade_out() {
+        if faded
+            return
+        fade_to(pal_black)
+        faded = true
+    }
+
+    sub fade_in() {
+        fade_to(pal_master)
+        faded = false
+    }
+
+    sub fade_to(uword target) {
+        ; Adapted from VIDKIT's FadeInPal by Anthony W. Henry (MIT No Attribution):
+        ; every step moves each red, green and blue value one notch towards the target palette.
+        ; Port 0 reads the palette, port 1 writes the same entries back.
+        repeat 15 {
+            sys.waitvsync()
+            sound.update()
+            cx16.VERA_CTRL = 1
+            cx16.VERA_ADDR_L = 0
+            cx16.VERA_ADDR_M = $fa
+            cx16.VERA_ADDR_H = %00010001
+            cx16.VERA_CTRL = 0
+            cx16.VERA_ADDR_L = 0
+            cx16.VERA_ADDR_M = $fa
+            cx16.VERA_ADDR_H = %00010001
+            uword t = target
+            repeat 256 {
+                ubyte gb_in = cx16.VERA_DATA0
+                ubyte r_in = cx16.VERA_DATA0 & $0f
+                ubyte gb_out = @(t)
+                ubyte r_out = @(t + 1) & $0f
+                t += 2
+                ubyte g = step_to(gb_in >> 4, gb_out >> 4)
+                ubyte b = step_to(gb_in & $0f, gb_out & $0f)
+                cx16.VERA_DATA1 = (g << 4) | b
+                cx16.VERA_DATA1 = step_to(r_in, r_out)
+            }
+        }
+    }
+
+    sub step_to(ubyte v, ubyte goal) -> ubyte {
+        if v < goal
+            return v + 1
+        if v > goal
+            return v - 1
+        return v
+    }
+
+    sub hide_sprites(ubyte first, ubyte count) {
+        sprite_regs(first)
+        repeat count
+            sprite_off()
     }
 
     sub restore_screen() {
@@ -269,6 +362,18 @@ video {
     sub sprite_set(ubyte num, uword acode, ubyte mode, word sx, word sy, ubyte attr7) {
         sprite_regs(num)
         sprite_write(acode, mode, sx, sy, attr7)
+    }
+
+    sub sprite_write_z(uword acode, ubyte mode, word sx, word sy, ubyte attr6, ubyte attr7) {
+        ; as sprite_write, with byte 6 (collision mask, z-depth, flips) given
+        cx16.VERA_DATA0 = lsb(acode)
+        cx16.VERA_DATA0 = mode | msb(acode)
+        cx16.VERA_DATA0 = lsb(sx)
+        cx16.VERA_DATA0 = msb(sx)
+        cx16.VERA_DATA0 = lsb(sy)
+        cx16.VERA_DATA0 = msb(sy)
+        cx16.VERA_DATA0 = attr6
+        cx16.VERA_DATA0 = attr7
     }
 
     sub sprite_hide(ubyte num) {

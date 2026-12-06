@@ -254,6 +254,42 @@ assets {
     const ubyte ZAP_W = 34
     const ubyte ZAP_H = 7
 
+    ; full-size pictures as 64x64 4bpp sprite blocks: block map gives the block's place in the file, 255 = blank
+    const ubyte BLOCK_PAL_BANK = 14
+    const ubyte SPLASH_COLS = 5
+    const ubyte SPLASH_ROWS = 6
+    ubyte[30] splash_map = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
+    ]
+    const ubyte ABOUT1_COLS = 8
+    const ubyte ABOUT1_ROWS = 6
+    ubyte[48] about1_map = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+        32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47
+    ]
+    const ubyte ABOUT2_COLS = 8
+    const ubyte ABOUT2_ROWS = 6
+    ubyte[48] about2_map = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 255, 20, 21, 22, 23, 24, 25, 26, 255, 27, 28, 29,
+        30, 31, 32, 33, 255, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 255
+    ]
+    const ubyte ABOUT3_COLS = 8
+    const ubyte ABOUT3_ROWS = 6
+    ubyte[48] about3_map = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255,
+        15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+        31, 32, 33, 255, 255, 255, 255, 255, 34, 35, 36, 37, 38, 39, 255, 255
+    ]
+    const uword ABOUT2X_VRAM = $6000     ; in VRAM bank 1
+    const ubyte ABOUT2X_BANK = 1
+    const ubyte ABOUT_ROCK_FRAMES = 12
+    const uword ABOUT_ICONS_OFS = 6144
+    const uword ABOUT2_SLOTS = $7c00     ; 1K object frames, VRAM bank 1
+    const ubyte ABOUT2_SLOTS_BANK = 1
+
     ; default high scores (the original Maelstrom-Scores file): 24-byte records of
     ; name (15 screen codes + 0), score as 7 decimal digits, wave
     ubyte[240] default_scores = [
