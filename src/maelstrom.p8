@@ -28,8 +28,8 @@ main {
 
     const ubyte MAX_STARS = 30
     const ubyte STAR_DELAY = 15
-    const ubyte PLAY_ROWS = 58            ; text rows that are fully playfield (58*8 = 464)
-    const ubyte STATUS_ROW = 59
+    const ubyte PLAY_ROWS = 28            ; text rows that hold stars (28*16 = 448)
+    const ubyte STATUS_ROW = 29
 
     ubyte wave
     ubyte when_done                       ; gWhenDone: delay after the last rock before the next wave
@@ -157,7 +157,7 @@ main {
         wave = 0
         paused = false
         star_timer = STAR_DELAY
-        video.clear_rows(0, 60)
+        video.clear_rows(0, video.TEXT_ROWS)
         init_stars()
         draw_status_frame()
         player.new_game()
@@ -179,9 +179,9 @@ main {
             if input.take(input.K_PAUSE) {
                 paused = not paused
                 if paused
-                    video.put_centered(29, sc:"paused", assets.COLOR_WHITE)
+                    video.put_centered(14, iso:"Paused", assets.COLOR_WHITE)
                 else
-                    video.clear_rows(29, 1)
+                    video.clear_rows(14, 1)
             }
             if paused
                 continue
@@ -321,28 +321,28 @@ main {
         video.fade_in()
         sound.play(sound.RIFF, 6)
 
-        video.put_text(31, 25, sc:"wave ", assets.COLOR_WHITE)
-        video.put_number_left(36, 25, wave, 3, assets.COLOR_WHITE)
-        video.put_text(40, 25, sc:"completed.", assets.COLOR_WHITE)
-        video.put_text(31, 28, sc:"bonus score:", assets.COLOR_GREY)
+        video.put_text(31, 12, iso:"Wave ", assets.COLOR_WHITE)
+        video.put_number_left(36, 12, wave, 3, assets.COLOR_WHITE)
+        video.put_text(40, 12, iso:"completed.", assets.COLOR_WHITE)
+        video.put_text(31, 14, iso:"Bonus Score:", assets.COLOR_GREY)
         wait_frames(3)
         sound.play(sound.FUNK, 5)
-        video.put_number_left(44, 28, player.bonus, 5, assets.COLOR_WHITE)
+        video.put_number_left(44, 14, player.bonus, 5, assets.COLOR_WHITE)
         wait_frames(30)
         if player.bonus == 0 {
             sound.play(sound.NO_BONUS, 5)
-            video.put_centered(31, sc:"try a little harder next time!", assets.COLOR_GREY)
+            video.put_centered(16, iso:"Try a little harder next time!", assets.COLOR_GREY)
         } else if player.bonus > 10000 {
             sound.play(sound.PRETTY_GOOD, 5)
-            video.put_centered(31, sc:"pretty good!", assets.COLOR_GREY)
+            video.put_centered(16, iso:"Pretty good!", assets.COLOR_GREY)
         }
         wait_sound()
 
         ; a multiplier shot this wave counts the bonus that many times
         ubyte passes = player.bonus_mult
         if passes > 1 {
-            video.put_text(31, 30, sc:"multiplier:", assets.COLOR_GREY)
-            video.put_number_left(44, 30, passes, 1, assets.COLOR_WHITE)
+            video.put_text(31, 15, iso:"Multiplier:", assets.COLOR_GREY)
+            video.put_number_left(44, 15, passes, 1, assets.COLOR_WHITE)
             sound.play(sound.MULTIPLIER, 5)
             wait_sound()
         }
@@ -352,12 +352,12 @@ main {
             count_bonus()
             if passes > 1 {
                 passes--
-                video.put_number_left(44, 30, passes, 1, assets.COLOR_WHITE)
+                video.put_number_left(44, 15, passes, 1, assets.COLOR_WHITE)
             }
         }
         wait_frames(60)
         video.fade_out()
-        video.clear_rows(24, 9)
+        video.clear_rows(12, 5)
         init_stars_redraw()
     }
 
@@ -373,7 +373,7 @@ main {
                 add_score(player.bonus)
                 player.bonus = 0
             }
-            video.put_number_left(44, 28, player.bonus, 5, assets.COLOR_WHITE)
+            video.put_number_left(44, 14, player.bonus, 5, assets.COLOR_WHITE)
             update_status()
             wait_frames(2)
         }
@@ -428,14 +428,14 @@ main {
         ; a line across the top of the status area, then the labels (game.cpp DrawStatus)
         video.text_at(0, STATUS_ROW - 1)
         repeat 80 {
-            cx16.VERA_DATA0 = video.CH_HLINE
+            cx16.VERA_DATA0 = assets.CH_LINE_BOTTOM
             cx16.VERA_DATA0 = assets.COLOR_GREY
         }
-        video.put_text(1, STATUS_ROW, sc:"score:", assets.COLOR_GREY)
-        video.put_text(17, STATUS_ROW, sc:"shield:", assets.COLOR_GREY)
-        video.put_text(38, STATUS_ROW, sc:"wave:", assets.COLOR_GREY)
-        video.put_text(49, STATUS_ROW, sc:"lives:", assets.COLOR_GREY)
-        video.put_text(60, STATUS_ROW, sc:"bonus:", assets.COLOR_GREY)
+        video.put_text(1, STATUS_ROW, iso:"Score:", assets.COLOR_GREY)
+        video.put_text(17, STATUS_ROW, iso:"Shield:", assets.COLOR_GREY)
+        video.put_text(38, STATUS_ROW, iso:"Wave:", assets.COLOR_GREY)
+        video.put_text(49, STATUS_ROW, iso:"Lives:", assets.COLOR_GREY)
+        video.put_text(60, STATUS_ROW, iso:"Bonus:", assets.COLOR_GREY)
     }
 
     sub draw_status_values() {
@@ -463,7 +463,7 @@ main {
             video.text_at(25, STATUS_ROW)
             ubyte c
             for c in 0 to 9 {
-                cx16.VERA_DATA0 = video.CH_BLOCK
+                cx16.VERA_DATA0 = assets.CH_BLOCK
                 if c < cells
                     cx16.VERA_DATA0 = assets.COLOR_WHITE
                 else
@@ -501,7 +501,7 @@ main {
         ; SetStar(): random spot in the playfield, random one of the 20 star colours
         star_col[i] = math.randrange(80)
         star_row[i] = math.randrange(PLAY_ROWS)
-        video.put_tile(star_col[i], star_row[i], video.STAR_GLYPH0 + (math.rnd() & 15),
+        video.put_tile(star_col[i], star_row[i], assets.CH_STAR0 + (math.rnd() & 15),
                        assets.star_colors[math.randrange(20)])
     }
 

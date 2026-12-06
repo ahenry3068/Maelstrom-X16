@@ -3,10 +3,11 @@
 video {
     %option ignore_unused
 
-    const ubyte STAR_GLYPH0 = $f0     ; 16 single-pixel glyphs written over chars $f0-$ff
+    ; text layer: 80x30 cells of 8x16, the Geneva-based charset in font.bin (see assets.CH_*)
     const ubyte CH_BLANK = $20
-    const ubyte CH_HLINE = $40        ; PETSCII horizontal line
-    const ubyte CH_BLOCK = $a0        ; reversed space = solid cell
+    const ubyte TEXT_ROWS = 30
+    const uword TEXT_MAP = $b000      ; bank 1: map 128x32 cells, 256 bytes per row
+    const uword TEXT_FONT = $d000     ; bank 1: 256 glyphs of 8x16, 4096 bytes
 
     ; dynamic 1K frame slots in VRAM bank 1 ($10000-$1AFFF, up to the text map at $1B000),
     ; for 8bpp objects copied from hiram
@@ -19,39 +20,20 @@ video {
     uword pal_black = memory("pal_black", 512, 0)
     bool faded
 
-    ; layer 1 map location, read back from VERA
-    ubyte map_bank
-    uword map_addr
-    uword map_stride
 
     sub setup_screen() {
-        cx16.set_screen_mode(0)                 ; 80x60 text = 640x480
+        cx16.set_screen_mode(0)                 ; 640x480 output, layer 1 text
         cx16.VERA_DC_VIDEO = (cx16.VERA_DC_VIDEO & %10001111) | %00100000   ; layer 1 only; sprites enabled later
-        cx16.VERA_L1_CONFIG |= %00001000        ; T256C: tile colour byte is a full 8-bit foreground index
         cx16.VERA_L1_HSCROLL = 0
         cx16.VERA_L1_VSCROLL = 0
 
-        ubyte mb = cx16.VERA_L1_MAPBASE         ; map address bits 16:9
-        map_bank = mb >> 7
-        map_addr = (mb & $7f) as uword << 9
-        map_stride = $0040 << ((cx16.VERA_L1_CONFIG >> 4) & 3)   ; 2 bytes * (32 << width code)
+        ; 128x32 map, T256C 1bpp (colour byte = 8-bit foreground), 8x16 tiles; map at $1B000, font at $1D000
+        cx16.VERA_L1_CONFIG = %00101000
+        cx16.VERA_L1_MAPBASE = $d8
+        cx16.VERA_L1_TILEBASE = $ea
+        void diskio.vload_raw("font.bin", 1, TEXT_FONT)
 
-        ; star glyphs: one lit pixel at a random spot in the 8x8 cell
-        ubyte tb = cx16.VERA_L1_TILEBASE        ; tile address bits 16:11
-        ; note: 'as' binds more loosely than + - * in Prog8, so casts get their own parentheses
-        vera_set(tb >> 7, ((tb & $7c) as uword << 9) + (STAR_GLYPH0 as uword) * 8)
-        repeat 16 {
-            ubyte lit_row = math.rnd() & 7
-            ubyte lit_bit = $80 >> (math.rnd() & 7)
-            ubyte r
-            for r in 0 to 7 {
-                if r == lit_row
-                    cx16.VERA_DATA0 = lit_bit
-                else
-                    cx16.VERA_DATA0 = 0
-            }
-        }
-        clear_rows(0, 60)
+        clear_rows(0, TEXT_ROWS)
         sys.memset(pal_black, 512, 0)
         set_black()
         ; every sprite hidden, then sprites on (the splash is made of them)
@@ -145,6 +127,7 @@ video {
         sprites.reset(1, 127)
         cx16.VERA_L1_CONFIG &= %11110111
         cx16.VERA_DC_VIDEO &= %10111111         ; sprites off
+        cx16.VERA_L1_TILEBASE = $f8             ; KERNAL font, 8x8 tiles
         cx16.set_screen_mode(0)
         palette.set_default16()
         txt.clear_screen()
@@ -159,7 +142,7 @@ video {
     }
 
     sub text_at(ubyte col, ubyte row) {
-        vera_set(map_bank, map_addr + (row as uword) * map_stride + (col as uword) * 2)
+        vera_set(1, TEXT_MAP + ((row as uword) << 8) + ((col as uword) << 1))
     }
 
     sub clear_rows(ubyte first, ubyte count) {
@@ -284,20 +267,20 @@ video {
         ; 32x32 8bpp frame G: hiram bank HIRAM_FIRST + G/8, offset (G%8)*1024
         cx16.rambank(assets.HIRAM_FIRST + lsb(gframe >> 3))
         vera_set(vbank, vaddr)
-        copy_to_vera($a000 + ((lsb(gframe) & 7) as uword << 10), 4)
+        copy_to_vera($a000 + (((lsb(gframe) & 7) as uword) << 10), 4)
     }
 
     sub copy_frame16(ubyte sframe, uword vaddr) {
         ; 16x16 8bpp thrust frame S: hiram bank THRUST_BANK + S/32, offset (S%32)*256
         cx16.rambank(assets.THRUST_BANK + (sframe >> 5))
         vera_set(0, vaddr)
-        copy_to_vera($a000 + ((sframe & 31) as uword << 8), 1)
+        copy_to_vera($a000 + (((sframe & 31) as uword) << 8), 1)
     }
 
     sub span_ptr(uword rec) -> uword {
         ; select the hiram bank of collision span record 'rec' and return its address
         cx16.rambank(assets.SPAN_BANK + lsb(rec >> 7))
-        return $a000 + ((lsb(rec) & 127) as uword << 6)
+        return $a000 + (((lsb(rec) & 127) as uword) << 6)
     }
 
     ; ---------------------------------------------------------------- dynamic slots

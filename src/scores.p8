@@ -1,5 +1,5 @@
 ; High scores (scores.cpp): 10 entries of name, score and wave, saved to maelstrom.hi.
-; Record layout, 24 bytes: name as 15 screen codes + 0, score as 7 decimal digits, wave.
+; Record layout, 24 bytes: name as 15 ASCII characters + 0, score as 7 decimal digits, wave.
 
 scores {
     %option ignore_unused
@@ -11,18 +11,18 @@ scores {
     const ubyte WAVE_OFS = 23
     const uword FILE_SIZE = 2 + NUM * REC
 
-    ubyte[FILE_SIZE] table             ; 'M','H', then the 10 records
+    ubyte[FILE_SIZE] table             ; 'M','2' (ASCII names), then the 10 records
     ubyte last_high = 255              ; entry made by the last game, shown highlighted
 
     sub load() {
-        if diskio.load_raw("maelstrom.hi", &table) == 0 or table[0] != $4d or table[1] != $48
+        if diskio.load_raw("maelstrom.hi", &table) == 0 or table[0] != $4d or table[1] != $32
             defaults()
     }
 
     sub defaults() {
         ; the original's shipped score list
         table[0] = $4d
-        table[1] = $48
+        table[1] = $32
         sys.memcopy(&assets.default_scores, &table + 2, NUM * REC)
     }
 
@@ -35,7 +35,7 @@ scores {
 
     sub save() {
         table[0] = $4d
-        table[1] = $48
+        table[1] = $32
         diskio.delete("maelstrom.hi")
         void diskio.save_raw("maelstrom.hi", &table, FILE_SIZE)
     }

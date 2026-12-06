@@ -98,7 +98,7 @@ The converted game data in `bin/` is included. To regenerate it from the origina
 - [x] Fades between screens, the Ambrosia splash and intro picture while loading, the three
       full-size About pages (with page 2's animated objects)
 - [x] Gamepad support (SNES-style pads through the KERNAL)
-- [ ] The original fonts
+- [x] The original fonts: Geneva 9 bold converted to an 8x16 character set (80x30 text)
 
 ## Repository layout
 

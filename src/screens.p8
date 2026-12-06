@@ -18,14 +18,6 @@ screens {
     const uword L0_MAP = $c000          ; layer 0 map, 128x64 entries (VRAM bank 0)
     const uword L0_TILES = $0000        ; layer 0 tiles; tile 0 stays blank
 
-    ; box-drawing screen codes
-    const ubyte BOX_TL = $70
-    const ubyte BOX_TR = $6e
-    const ubyte BOX_BL = $6d
-    const ubyte BOX_BR = $7d
-    const ubyte BOX_H = $40
-    const ubyte BOX_V = $5d
-
     ; ---------------------------------------------------------------- pictures
 
     sub show_image(ubyte which) {
@@ -114,14 +106,14 @@ screens {
         obj.clear_all()
         player.hide_all()
         video.hide_sprites(1, 127)
-        video.clear_rows(0, 60)
+        video.clear_rows(0, video.TEXT_ROWS)
     }
 
     sub box(ubyte left, ubyte top, ubyte right, ubyte bottom, ubyte color) {
-        video.put_tile(left, top, BOX_TL, color)
-        video.put_tile(right, top, BOX_TR, color)
-        video.put_tile(left, bottom, BOX_BL, color)
-        video.put_tile(right, bottom, BOX_BR, color)
+        video.put_tile(left, top, assets.CH_BOX_TL, color)
+        video.put_tile(right, top, assets.CH_BOX_TR, color)
+        video.put_tile(left, bottom, assets.CH_BOX_BL, color)
+        video.put_tile(right, bottom, assets.CH_BOX_BR, color)
         hline(left + 1, right - 1, top, color)
         hline(left + 1, right - 1, bottom, color)
         vline(left, top + 1, bottom - 1, color)
@@ -131,7 +123,7 @@ screens {
     sub hline(ubyte c1, ubyte c2, ubyte row, ubyte color) {
         video.text_at(c1, row)
         repeat c2 - c1 + 1 {
-            cx16.VERA_DATA0 = BOX_H
+            cx16.VERA_DATA0 = assets.CH_BOX_H
             cx16.VERA_DATA0 = color
         }
     }
@@ -139,11 +131,20 @@ screens {
     sub vline(ubyte col, ubyte r1, ubyte r2, ubyte color) {
         ubyte r
         for r in r1 to r2
-            video.put_tile(col, r, BOX_V, color)
+            video.put_tile(col, r, assets.CH_BOX_V, color)
+    }
+
+    sub underline(ubyte c1, ubyte c2, ubyte row) {
+        ; a line along the bottom of text cells: the original's underlined column heads
+        video.text_at(c1, row)
+        repeat c2 - c1 + 1 {
+            cx16.VERA_DATA0 = assets.CH_LINE_BOTTOM
+            cx16.VERA_DATA0 = assets.COLOR_YELLOW
+        }
     }
 
     sub keycap(ubyte col, ubyte row, ubyte ch) {
-        ; a key letter in reverse video, like the original's key icon
+        ; a key letter in reverse video, like the original's key icon (ch is ASCII)
         video.put_tile(col, row, ch | $80, assets.COLOR_YELLOW)
     }
 
@@ -168,59 +169,58 @@ screens {
         blank_screen()
         show_image(IMG_LOGO)
         ; the frame around the 512x384 area, and the dividers
-        box(7, 5, 72, 54, assets.COLOR_GREY)
-        box(6, 4, 73, 55, assets.COLOR_DKGREY)
-        hline(8, 45, 25, assets.COLOR_GREY)
-        vline(46, 6, 53, assets.COLOR_GREY)
-        hline(47, 71, 38, assets.COLOR_GREY)
+        picture_frame()
+        hline(8, 45, 12, assets.COLOR_GREY)
+        vline(46, 3, 26, assets.COLOR_GREY)
+        hline(47, 71, 19, assets.COLOR_GREY)
 
         ; high scores
-        video.put_text(9, 27, sc:"name", assets.COLOR_YELLOW)
-        video.put_text(31, 27, sc:"score", assets.COLOR_YELLOW)
-        video.put_text(39, 27, sc:"wave", assets.COLOR_YELLOW)
-        hline(9, 12, 28, assets.COLOR_YELLOW)
-        hline(31, 35, 28, assets.COLOR_YELLOW)
-        hline(39, 42, 28, assets.COLOR_YELLOW)
+        video.put_text(9, 13, iso:"Name", assets.COLOR_YELLOW)
+        video.put_text(31, 13, iso:"Score", assets.COLOR_YELLOW)
+        video.put_text(39, 13, iso:"Wave", assets.COLOR_YELLOW)
+        underline(9, 12, 13)
+        underline(31, 35, 13)
+        underline(39, 42, 13)
         ubyte i
         for i in 0 to scores.NUM-1 {
             ubyte color = assets.COLOR_MIDGREY
             if i == scores.last_high
                 color = assets.COLOR_WHITE
-            ubyte row = 30 + i * 2
+            ubyte row = 15 + i
             uword r = scores.rec(i)
             video.put_text(9, row, r, color)
             put_digits(29, row, r + scores.SCORE_OFS, color)
             video.put_right(40, row, r[scores.WAVE_OFS], 3, color)
         }
-        video.put_text(9, 51, sc:"last score:", assets.COLOR_WHITE)
-        put_digits(21, 51, &main.score_d, assets.COLOR_WHITE)
+        video.put_text(9, 25, iso:"Last Score:", assets.COLOR_WHITE)
+        put_digits(21, 25, &main.score_d, assets.COLOR_WHITE)
 
         ; the instructions
-        keycap(48, 8, $10)          ; P
-        video.put_text(51, 8, sc:"start playing", assets.COLOR_WHITE)
-        keycap(48, 12, $03)         ; C
-        video.put_text(51, 12, sc:"configure controls", assets.COLOR_WHITE)
-        keycap(48, 16, $1a)         ; Z
-        video.put_text(51, 16, sc:"zap the high scores", assets.COLOR_WHITE)
-        keycap(48, 20, $01)         ; A
-        video.put_text(51, 20, sc:"about maelstrom", assets.COLOR_WHITE)
-        keycap(48, 26, $11)         ; Q
-        video.put_text(51, 26, sc:"quit maelstrom", assets.COLOR_WHITE)
-        keycap(48, 31, $30)         ; 0
-        video.put_text(50, 31, sc:"-", assets.COLOR_YELLOW)
-        keycap(52, 31, $38)         ; 8
-        video.put_text(54, 31, sc:"sound volume", assets.COLOR_WHITE)
+        keycap(48, 4, $50)          ; P
+        video.put_text(51, 4, iso:"Start playing", assets.COLOR_WHITE)
+        keycap(48, 6, $43)          ; C
+        video.put_text(51, 6, iso:"Configure controls", assets.COLOR_WHITE)
+        keycap(48, 8, $5a)          ; Z
+        video.put_text(51, 8, iso:"Zap the high scores", assets.COLOR_WHITE)
+        keycap(48, 10, $41)         ; A
+        video.put_text(51, 10, iso:"About Maelstrom...", assets.COLOR_WHITE)
+        keycap(48, 13, $51)         ; Q
+        video.put_text(51, 13, iso:"Quit Maelstrom", assets.COLOR_WHITE)
+        keycap(48, 15, $30)         ; 0
+        video.put_text(50, 15, iso:"-", assets.COLOR_YELLOW)
+        keycap(52, 15, $38)         ; 8
+        video.put_text(54, 15, iso:"Sound volume", assets.COLOR_WHITE)
         draw_volume()
 
-        video.put_text(48, 41, sc:"(c) 1992-4", assets.COLOR_WHITE)
-        video.put_text(48, 42, sc:"ambrosia software, inc.", assets.COLOR_WHITE)
-        video.put_text(48, 45, sc:"sdl port by sam lantinga", assets.COLOR_YELLOW)
-        video.put_text(48, 48, sc:"commander x16 version", assets.COLOR_YELLOW)
-        video.put_text(48, 49, sc:"written in prog8", assets.COLOR_YELLOW)
+        video.put_text(48, 20, iso:"(C) 1992-4", assets.COLOR_WHITE)
+        video.put_text(48, 21, iso:"Ambrosia Software, Inc.", assets.COLOR_WHITE)
+        video.put_text(48, 22, iso:"SDL port by Sam Lantinga", assets.COLOR_YELLOW)
+        video.put_text(48, 24, iso:"Commander X16 version", assets.COLOR_YELLOW)
+        video.put_text(48, 25, iso:"written in Prog8", assets.COLOR_YELLOW)
         if not sound.enabled
-            video.put_text(48, 52, sc:"(no sound file found)", assets.COLOR_MIDGREY)
+            video.put_text(48, 26, iso:"(no sound file found)", assets.COLOR_MIDGREY)
         else if not sound.full_set
-            video.put_text(48, 52, sc:"512k: reduced sound set", assets.COLOR_MIDGREY)
+            video.put_text(48, 26, iso:"512K: reduced sound set", assets.COLOR_MIDGREY)
         video.fade_in()
 
         ubyte choice = 0
@@ -254,8 +254,8 @@ screens {
     }
 
     sub draw_volume() {
-        video.put_text(51, 33, sc:"volume:", assets.COLOR_GREY)
-        video.put_number(59, 33, sound.volume, 1, assets.COLOR_WHITE)
+        video.put_text(51, 16, iso:"Volume:", assets.COLOR_GREY)
+        video.put_number(59, 16, sound.volume, 1, assets.COLOR_WHITE)
     }
 
     sub put_digits(ubyte col, ubyte row, uword digits, ubyte color) {
@@ -278,16 +278,16 @@ screens {
 
     ; ---------------------------------------------------------------- controls
 
-    str[input.NUM_KEYS] control_names = [sc:"pause", sc:"shield", sc:"thrust", sc:"air brakes",
-                                         sc:"turn clockwise", sc:"turn counter-clockwise",
-                                         sc:"fire", sc:"abort game"]
+    str[input.NUM_KEYS] control_names = [iso:"Pause", iso:"Shield", iso:"Thrust", iso:"Air Brakes",
+                                         iso:"Turn Clockwise", iso:"Turn Counter-Clockwise",
+                                         iso:"Fire", iso:"Abort Game"]
     ubyte[input.NUM_KEYS] saved_keys
 
     sub controls() {
         ; ConfigureControls(): pick a control with 1-8, then press its new key
         blank_screen()
-        box(7, 5, 72, 54, assets.COLOR_GREY)
-        video.put_centered(9, sc:"configure the game controls", assets.COLOR_YELLOW)
+        box(7, 2, 72, 27, assets.COLOR_GREY)
+        video.put_centered(4, iso:"Configure the game controls", assets.COLOR_YELLOW)
         sys.memcopy(&input.keymap, &saved_keys, input.NUM_KEYS)
         ubyte selected = 255
         draw_controls(selected)
@@ -330,7 +330,7 @@ screens {
     sub draw_controls(ubyte selected) {
         ubyte i
         for i in 0 to input.NUM_KEYS-1 {
-            ubyte row = 14 + i * 3
+            ubyte row = 6 + i * 2
             ubyte color = assets.COLOR_WHITE
             if i == selected
                 color = assets.COLOR_YELLOW
@@ -339,13 +339,13 @@ screens {
                 cx16.VERA_DATA0 = $20
                 cx16.VERA_DATA0 = 0
             }
-            keycap(13, row, $31 + i)
+            keycap(13, row, $31 + i)      ; '1'-'8'
             video.put_text(16, row, control_names[i], color)
             video.put_text(44, row, assets.keynames[input.keymap[i]], color)
         }
         ; clear the help text inside the frame only (columns 8-71), keeping the border
         ubyte hr
-        for hr in 40 to 47 {
+        for hr in 22 to 24 {
             video.text_at(8, hr)
             repeat 64 {
                 cx16.VERA_DATA0 = $20
@@ -353,25 +353,25 @@ screens {
             }
         }
         if selected == 255 {
-            video.put_centered(41, sc:"press 1-8 to choose a control, then press its new key.", assets.COLOR_GREY)
-            video.put_centered(44, sc:"d: default keys     return: save and go back     esc: cancel", assets.COLOR_GREY)
+            video.put_centered(22, iso:"Press 1-8 to choose a control, then press its new key.", assets.COLOR_GREY)
+            video.put_centered(24, iso:"D: Default keys     Return: Save and go back     Esc: Cancel", assets.COLOR_GREY)
         } else {
-            video.put_centered(41, sc:"press the new key for", assets.COLOR_GREY)
-            video.put_centered(43, control_names[selected], assets.COLOR_YELLOW)
+            video.put_centered(22, iso:"Press the new key for", assets.COLOR_GREY)
+            video.put_centered(23, control_names[selected], assets.COLOR_YELLOW)
         }
-        video.put_centered(50, sc:"(air brakes only work once you have the power-up)", assets.COLOR_MIDGREY)
+        video.put_centered(25, iso:"(Air Brakes only work once you have the power-up)", assets.COLOR_MIDGREY)
     }
 
     ; ---------------------------------------------------------------- zap
 
     sub zap() {
         blank_screen()
-        box(20, 22, 59, 38, assets.COLOR_GREY)
+        box(20, 11, 59, 19, assets.COLOR_GREY)
         show_image(IMG_ZAP)
-        keycap(25, 35, $19)         ; Y
-        video.put_text(27, 35, sc:"clear", assets.COLOR_WHITE)
-        keycap(45, 35, $0e)         ; N
-        video.put_text(47, 35, sc:"cancel", assets.COLOR_WHITE)
+        keycap(25, 17, $59)         ; Y
+        video.put_text(27, 17, iso:"Clear", assets.COLOR_WHITE)
+        keycap(45, 17, $4e)         ; N
+        video.put_text(47, 17, iso:"Cancel", assets.COLOR_WHITE)
         video.fade_in()
         repeat {
             ubyte k = wait_menu_key()
@@ -454,8 +454,8 @@ screens {
 
     sub picture_frame() {
         ; the border round a 512x384 picture (about.cpp draws several lines in blues)
-        box(7, 5, 72, 54, assets.COLOR_GREY)
-        box(6, 4, 73, 55, assets.COLOR_DKGREY)
+        box(7, 2, 72, 27, assets.COLOR_GREY)
+        box(6, 1, 73, 28, assets.COLOR_DKGREY)
     }
 
     ; ---------------------------------------------------------------- start-up: splash and intro
@@ -481,8 +481,8 @@ screens {
         cx16.VERA_L0_TILEBASE = 0               ; bitmap at $00000, 320 wide
         cx16.VERA_L0_HSCROLL = 0
         cx16.VERA_DC_VIDEO |= %00010000         ; layer 0 on
-        ; the text layer is shown at double size now: 40x30 cells
-        video.put_text(15, 28, sc:"loading...", assets.COLOR_YELLOW)
+        ; the text layer is shown at double size now: 40x15 cells
+        video.put_text(15, 14, iso:"Loading...", assets.COLOR_YELLOW)
         video.fade_in()
     }
 
@@ -494,7 +494,7 @@ screens {
         cx16.VERA_CTRL = 0
         cx16.VERA_DC_HSCALE = 128
         cx16.VERA_DC_VSCALE = 128
-        video.clear_rows(0, 60)
+        video.clear_rows(0, video.TEXT_ROWS)
     }
 
     ; ---------------------------------------------------------------- about
@@ -530,10 +530,10 @@ screens {
                 about2_setup()
             if page == PIC_ABOUT3 {
                 ; the original covers its port credit and writes its own; so do we
-                video.put_text(30, 42, sc:"port to linux:", assets.COLOR_YELLOW)
-                video.put_text(46, 42, sc:"sam lantinga", assets.COLOR_WHITE)
-                video.put_text(30, 44, sc:"commander x16 port:", assets.COLOR_YELLOW)
-                video.put_text(30, 45, sc:"claude, directed by anthony w. henry", assets.COLOR_WHITE)
+                video.put_text(30, 21, iso:"Port to Linux:", assets.COLOR_YELLOW)
+                video.put_text(46, 21, iso:"Sam Lantinga", assets.COLOR_WHITE)
+                video.put_text(30, 22, iso:"Commander X16 port:", assets.COLOR_YELLOW)
+                video.put_text(30, 23, iso:"Claude, directed by Anthony W. Henry", assets.COLOR_WHITE)
             }
             video.fade_in()
             input.set_mode(input.MODE_MENU)
@@ -638,8 +638,8 @@ screens {
         video.fade_out()
         blank_screen()
         show_image(IMG_GAMEOVER)
-        video.put_text(31, 26, sc:"final score:", assets.COLOR_GREY)
-        put_digits(43, 26, &main.score_d, assets.COLOR_WHITE)
+        video.put_text(31, 13, iso:"Final Score:", assets.COLOR_GREY)
+        put_digits(43, 13, &main.score_d, assets.COLOR_WHITE)
         video.fade_in()
         sound.play(sound.GAME_OVER, 5)
         main.wait_sound()
@@ -653,9 +653,9 @@ screens {
         }
         sound.play(sound.BONUS_SHOT, 5)
         scores.insert(place, &main.score_d, main.wave)
-        video.put_centered(31, sc:"you made the high score list!", assets.COLOR_YELLOW)
-        video.put_text(24, 34, sc:"enter your name:", assets.COLOR_GREY)
-        ubyte length = read_name(41, 34)
+        video.put_centered(15, iso:"You made the high score list!", assets.COLOR_YELLOW)
+        video.put_text(24, 17, iso:"Enter your name:", assets.COLOR_GREY)
+        ubyte length = read_name(41, 17)
         scores.set_name(place, &name_buf, length)
         scores.save()
         video.fade_out()
@@ -681,7 +681,7 @@ screens {
                     sound.play(sound.EXPLOSION, 5)
                 }
             } else {
-                ubyte s = petscii_to_screen(ch)
+                ubyte s = petscii_to_ascii(ch)
                 if s != 0 {
                     if length < scores.NAME_LEN {
                         name_buf[length] = s
@@ -706,7 +706,7 @@ screens {
                 cx16.VERA_DATA0 = name_buf[i]
                 cx16.VERA_DATA0 = assets.COLOR_WHITE
             } else if i == length {
-                cx16.VERA_DATA0 = $a0           ; cursor
+                cx16.VERA_DATA0 = assets.CH_BLOCK   ; cursor
                 cx16.VERA_DATA0 = assets.COLOR_GREY
             } else {
                 cx16.VERA_DATA0 = $20
@@ -715,12 +715,13 @@ screens {
         }
     }
 
-    sub petscii_to_screen(ubyte ch) -> ubyte {
-        ; letters (either case) become capitals; digits and punctuation stay; 0 = not allowed
+    sub petscii_to_ascii(ubyte ch) -> ubyte {
+        ; unshifted letters are lower case, shifted ones capitals; digits and punctuation
+        ; stay; 0 = not allowed
         if ch >= $41 and ch <= $5a
-            return ch - $40
+            return ch + $20
         if ch >= $c1 and ch <= $da
-            return ch - $c0
+            return ch - $80
         if ch >= $20 and ch <= $3f
             return ch
         return 0

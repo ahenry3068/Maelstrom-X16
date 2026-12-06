@@ -19,6 +19,7 @@ Outputs (into ../bin and ../src):
     bin/NAME.spr    splash and About pages as 64x64 4bpp sprite blocks; NAME.pal their colours
     bin/about2x.bin About page 2's spinning rock frames and icons
     bin/intro.bin   the intro picture shrunk to a 320x240 8bpp bitmap; intro.pal its colours
+    bin/font.bin    Geneva 9 bold in 8x16 cells (ASCII, reverse video, box lines, stars)
     src/assets.p8   generated Prog8 constants and tables
     report.txt      colour statistics per sprite set
 
@@ -35,6 +36,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from macres import MacResource  # noqa: E402
+from nfnt import NFNT  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 ORIG = os.path.join(ROOT, "orig")
@@ -86,20 +88,20 @@ ABOUT_ICONS = [137, 129, 136, 135, 128, 133]
 IMAGE_PAL_FIRST = 8          # palette slots 8..223 hold an image's colours while it is shown (after the UI colours)
 IMAGE_PAL_LAST = 223
 # X16 keynum names (x16-rom inc/keycode.inc), shown on the controls screen
-KEY_NAMES = {1: "backtick", 2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "7", 9: "8", 10: "9", 11: "0",
-    12: "-", 13: "=", 15: "backspace", 16: "tab", 17: "q", 18: "w", 19: "e", 20: "r", 21: "t", 22: "y",
-    23: "u", 24: "i", 25: "o", 26: "p", 27: "[", 28: "]", 29: "backslash", 30: "caps lock", 31: "a", 32: "s",
-    33: "d", 34: "f", 35: "g", 36: "h", 37: "j", 38: "k", 39: "l", 40: ";", 41: "'", 43: "return",
-    44: "left shift", 46: "z", 47: "x", 48: "c", 49: "v", 50: "b", 51: "n", 52: "m", 53: ",", 54: ".",
-    55: "/", 57: "right shift", 58: "left ctrl", 59: "left gui", 60: "left alt", 61: "space",
-    62: "right alt", 63: "right gui", 64: "right ctrl", 65: "menu", 75: "insert", 76: "delete",
-    79: "left arrow", 80: "home", 81: "end", 83: "up arrow", 84: "down arrow", 85: "page up",
-    86: "page down", 89: "right arrow", 90: "num lock", 91: "keypad 7", 92: "keypad 4", 93: "keypad 1",
-    95: "keypad /", 96: "keypad 8", 97: "keypad 5", 98: "keypad 2", 99: "keypad 0", 100: "keypad *",
-    101: "keypad 9", 102: "keypad 6", 103: "keypad 3", 104: "keypad .", 105: "keypad -", 106: "keypad +",
-    108: "keypad enter", 110: "esc", 112: "f1", 113: "f2", 114: "f3", 115: "f4", 116: "f5", 117: "f6",
-    118: "f7", 119: "f8", 120: "f9", 121: "f10", 122: "f11", 123: "f12", 124: "print screen",
-    125: "scroll lock", 126: "pause"}
+KEY_NAMES = {1: "Backtick", 2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "7", 9: "8", 10: "9", 11: "0",
+    12: "-", 13: "=", 15: "Backspace", 16: "Tab", 17: "Q", 18: "W", 19: "E", 20: "R", 21: "T", 22: "Y",
+    23: "U", 24: "I", 25: "O", 26: "P", 27: "[", 28: "]", 29: "Backslash", 30: "Caps Lock", 31: "A", 32: "S",
+    33: "D", 34: "F", 35: "G", 36: "H", 37: "J", 38: "K", 39: "L", 40: ";", 41: "'", 43: "Return",
+    44: "Left Shift", 46: "Z", 47: "X", 48: "C", 49: "V", 50: "B", 51: "N", 52: "M", 53: ",", 54: ".",
+    55: "/", 57: "Right Shift", 58: "Left Ctrl", 59: "Left Gui", 60: "Left Alt", 61: "Space",
+    62: "Right Alt", 63: "Right Gui", 64: "Right Ctrl", 65: "Menu", 75: "Insert", 76: "Delete",
+    79: "Left Arrow", 80: "Home", 81: "End", 83: "Up Arrow", 84: "Down Arrow", 85: "Page Up",
+    86: "Page Down", 89: "Right Arrow", 90: "Num Lock", 91: "Keypad 7", 92: "Keypad 4", 93: "Keypad 1",
+    95: "Keypad /", 96: "Keypad 8", 97: "Keypad 5", 98: "Keypad 2", 99: "Keypad 0", 100: "Keypad *",
+    101: "Keypad 9", 102: "Keypad 6", 103: "Keypad 3", 104: "Keypad .", 105: "Keypad -", 106: "Keypad +",
+    108: "Keypad Enter", 110: "Esc", 112: "F1", 113: "F2", 114: "F3", 115: "F4", 116: "F5", 117: "F6",
+    118: "F7", 119: "F8", 120: "F9", 121: "F10", 122: "F11", 123: "F12", 124: "Print Screen",
+    125: "Scroll Lock", 126: "Pause"}
 SND_LAST_ID = 136
 # lite set, most important first (Maelstrom_Globals.h ids)
 SND_LITE_ORDER = [100, 102, 104, 105, 132, 108, 109, 114, 112, 120, 121, 116, 107, 128, 119, 111, 124, 126, 101,
@@ -346,6 +348,69 @@ def convert_bitmap_320(path, pal_first, pal_last):
     return data, bytes(palb), len(used)
 
 
+# character codes of the 8x16 text font (bin/font.bin); 32-126 ASCII, +128 the same in reverse video
+FONT_CODES = {"BOX_TL": 1, "BOX_TR": 2, "BOX_BL": 3, "BOX_BR": 4, "BOX_H": 5, "BOX_V": 6, "BLOCK": 7,
+              "LINE_BOTTOM": 8, "STAR0": 16}
+
+
+def make_font(fonts_path):
+    """Geneva 9 in the original's bold (drawn twice, one pixel apart) in 8x16 cells -> 4096 bytes."""
+    import random
+    res = MacResource(open(fonts_path, "rb").read())
+    f = NFNT(res.get("NFNT", 3736))            # Geneva 9 (FOND 3)
+    top = 2                                     # rows 2..13 hold the 12-row font
+    cells = [[[0] * 8 for _ in range(16)] for _ in range(256)]
+    for ch in range(32, 127):
+        g = f.glyph(ch)
+        if g is None:
+            continue
+        rows, _w, _off = g
+        iw = len(rows[0])
+        bold = iw + 1 <= 7                     # wider ones keep the plain shape so they fit the cell
+        ink_w = iw + 1 if bold else iw
+        x0 = max(0, (7 - ink_w) // 2)
+        for y in range(f.fRectHeight):
+            for x in range(iw):
+                if rows[y][x]:
+                    for d in ((0, 1) if bold else (0,)):
+                        xx = x0 + x + d
+                        if xx < 8:
+                            cells[ch][top + y][xx] = 1
+        # reverse video for key caps: rows 1-14 filled, the letter cut out
+        for y in range(16):
+            for x in range(8):
+                cells[ch + 128][y][x] = (1 - cells[ch][y][x]) if 1 <= y <= 14 else 0
+    c = FONT_CODES
+    for x in range(8):
+        cells[c["BOX_H"]][7][x] = 1
+        cells[c["LINE_BOTTOM"]][15][x] = 1
+    for y in range(16):
+        cells[c["BOX_V"]][y][3] = 1
+    for x in range(3, 8):
+        cells[c["BOX_TL"]][7][x] = 1
+        cells[c["BOX_BL"]][7][x] = 1
+    for x in range(0, 4):
+        cells[c["BOX_TR"]][7][x] = 1
+        cells[c["BOX_BR"]][7][x] = 1
+    for y in range(7, 16):
+        cells[c["BOX_TL"]][y][3] = 1
+        cells[c["BOX_TR"]][y][3] = 1
+    for y in range(0, 8):
+        cells[c["BOX_BL"]][y][3] = 1
+        cells[c["BOX_BR"]][y][3] = 1
+    for y in range(3, 13):
+        for x in range(0, 7):
+            cells[c["BLOCK"]][y][x] = 1
+    rnd = random.Random(1992)
+    for k in range(16):
+        cells[c["STAR0"] + k][rnd.randrange(16)][rnd.randrange(8)] = 1
+    out = bytearray()
+    for cell in cells:
+        for row in cell:
+            out.append(sum(b << (7 - i) for i, b in enumerate(row)))
+    return bytes(out)
+
+
 def parse_table(src, name):
     """Parse `name[i].h = expr;` / `.v` assignments from init.cpp into a list of (h, v)."""
     hs, vs = {}, {}
@@ -569,6 +634,11 @@ def main():
         f.write(palb)
     report.append(f"intro.bin/.pal: 320x240 8bpp, {ncol} colours")
 
+    # ---- the text font
+    with open(os.path.join(BIN, "font.bin"), "wb") as f:
+        f.write(make_font(os.path.join(ORIG, "Maelstrom_Fonts")))
+    report.append("font.bin: Geneva 9 bold in 8x16 cells, 4096 bytes")
+
     # ---- default high scores from the original Maelstrom-Scores file
     import struct
     sc = open(os.path.join(ORIG, "Maelstrom-Scores"), "rb").read()
@@ -676,19 +746,22 @@ def main():
     o.append(f"    const uword ABOUT2_SLOTS = ${a2_slots & 0xFFFF:04x}     ; 1K object frames, VRAM bank {a2_slots >> 16}\n")
     o.append(f"    const ubyte ABOUT2_SLOTS_BANK = {a2_slots >> 16}\n")
     o.append("\n    ; default high scores (the original Maelstrom-Scores file): 24-byte records of\n")
-    o.append("    ; name (15 screen codes + 0), score as 7 decimal digits, wave\n")
+    o.append("    ; name (15 ASCII characters + 0), score as 7 decimal digits, wave\n")
     rec = bytearray()
     for nm, wave, score in default_scores:
-        rec += to_screencodes(nm).ljust(16, b"\0")
+        rec += nm.encode("latin1")[:15].ljust(16, b"\0")
         rec += bytes(int(d) for d in f"{score:07d}")
         rec.append(wave)
     o.append(p8_array("ubyte", "default_scores", list(rec), 24))
-    o.append("\n    ; X16 keynum names, screen codes, for the controls screen\n")
+    o.append("\n    ; character codes of the 8x16 font (32-126 ASCII, +128 reverse video)\n")
+    for k, v in FONT_CODES.items():
+        o.append(f"    const ubyte CH_{k} = {v}\n")
+    o.append("\n    ; X16 keynum names for the controls screen\n")
     names = []
     for k in range(128):
-        names.append(KEY_NAMES.get(k, "key " + str(k)))
+        names.append(KEY_NAMES.get(k, "Key " + str(k)))
     o.append("    str[128] keynames = [\n")
-    o.append(",\n".join("        sc:\"" + n + "\"" for n in names))
+    o.append(",\n".join("        iso:\"" + n + "\"" for n in names))
     o.append("\n    ]\n")
     o.append("\n    ; VERA palette slots of the original 20 star colours\n")
     o.append(p8_array("ubyte", "star_colors", star_slots, 20))
