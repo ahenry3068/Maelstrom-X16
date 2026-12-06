@@ -1,13 +1,4 @@
-; Maelstrom X16 -- a Commander X16 port of Maelstrom
-; Copyright (C) 2026 Anthony W. Henry. Written by Claude (Anthropic), directed by Anthony W. Henry.
-; Based on Maelstrom 3.0 (C) 1992-1994 Ambrosia Software, Inc. / Andrew Welch, GPL port by Sam Lantinga.
-;
-; This program is free software; you can redistribute it and/or modify it under the terms of the
-; GNU General Public License as published by the Free Software Foundation; version 2 of the License.
-; This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
-; even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.
-;
-; Maelstrom for the Commander X16 -- milestone 3
+; Maelstrom for the Commander X16 -- milestone 4
 ; 640x480: text/tile layer for stars and status, VERA sprites for everything else.
 ; Game rules follow the original netlogic/ code (game.cpp, player.cpp, objects.h).
 ;
@@ -42,6 +33,15 @@ main {
 
     ubyte wave
     ubyte when_done                       ; gWhenDone: delay after the last rock before the next wave
+    ; frames until each visitor shows up this wave, 0 = not this wave (NextWave)
+    uword when_mult
+    uword when_prize
+    uword when_bonus
+    uword when_enemy
+    uword when_grav
+    uword when_damaged
+    uword when_homing
+    uword when_nova
     ubyte star_timer
     const ubyte BOOM_MIN = 10             ; BOOM_MIN (20/FRAME_DELAY)
     ubyte boom_delay                      ; gBoomDelay
@@ -157,6 +157,7 @@ main {
             sys.waitvsync()
             sys.waitvsync()
             player.push_sprites()
+            player.push_icons()
             obj.push_sprites()
             sound.update()
 
@@ -192,7 +193,24 @@ main {
     }
 
     sub housekeeping() {
-        ; DoHouseKeeping(): stars, end of wave, status
+        ; DoHouseKeeping(): the visitors, stars, end of wave, status
+        if countdown(&when_mult)
+            obj.make_multiplier()
+        if countdown(&when_prize)
+            obj.make_prize()
+        if countdown(&when_bonus)
+            obj.make_bonus()
+        if countdown(&when_enemy)
+            obj.make_enemy()
+        if countdown(&when_grav)
+            obj.make_gravity()
+        if countdown(&when_damaged)
+            obj.make_damaged_ship()
+        if countdown(&when_homing)
+            obj.make_homing()
+        if countdown(&when_nova)
+            obj.make_nova()
+
         star_timer--
         if star_timer == 0 {
             star_timer = STAR_DELAY
@@ -210,12 +228,39 @@ main {
         update_status()
     }
 
+    sub countdown(uword timer) -> bool {
+        ; true on the frame a running timer reaches 0
+        uword v = peekw(timer)
+        if v == 0
+            return false
+        v--
+        pokew(timer, v)
+        return v == 0
+    }
+
+    sub maybe_time(bool comes, ubyte seconds) -> uword {
+        ; 'if (chance) when = FastRandom(seconds) * 60 / FRAME_DELAY else 0'
+        if not comes
+            return 0
+        return (math.randrange(seconds) as uword) * 30
+    }
+
     sub next_wave() {
         ; NextWave()
         if wave != 0
             do_bonus()
         wave++
         when_done = 0
+
+        ; which visitors come this wave, and when
+        when_mult = maybe_time(math.randrange(2) != 0, 30)
+        when_prize = maybe_time(math.randrange(2) != 0, 30)
+        when_bonus = maybe_time(math.randrange(2) != 0, 30)
+        when_grav = maybe_time(chance(11), 30)
+        when_nova = maybe_time(chance(13), 30)
+        when_enemy = maybe_time(math.randrange(3) == 0, 30)
+        when_damaged = maybe_time(math.randrange(10) == 0, 60)
+        when_homing = maybe_time(chance(12), 60)
 
         ubyte temp = wave / 4
         if temp < 1
@@ -233,9 +278,19 @@ main {
         draw_status_values()
 
         repeat new_roids {
-            ; 1 in 10 would be a steel asteroid in the original: those come in a later milestone
-            obj.make_large_rock((math.randrangew(640) as word) * 16, 0)
+            ; 1 in 10 is a steel asteroid
+            word rx = (math.randrangew(640) as word) * 16
+            if math.randrange(10) == 0
+                obj.make_steel_rock(rx, 0)
+            else
+                obj.make_large_rock(rx, 0)
         }
+    }
+
+    sub chance(ubyte above) -> bool {
+        ; FastRandom(10 + gWave) > above
+        uword r = math.randrangew((wave as uword) + 10)
+        return r > above
     }
 
     sub do_bonus() {
@@ -262,6 +317,29 @@ main {
         }
         wait_sound()
 
+        ; a multiplier shot this wave counts the bonus that many times
+        ubyte passes = player.bonus_mult
+        if passes > 1 {
+            video.put_text(31, 30, sc:"multiplier:", assets.COLOR_GREY)
+            video.put_number_left(44, 30, passes, 1, assets.COLOR_WHITE)
+            sound.play(sound.MULTIPLIER, 5)
+            wait_sound()
+        }
+        uword one_pass = player.bonus
+        repeat passes {
+            player.bonus = one_pass
+            count_bonus()
+            if passes > 1 {
+                passes--
+                video.put_number_left(44, 30, passes, 1, assets.COLOR_WHITE)
+            }
+        }
+        wait_frames(60)
+        video.clear_rows(24, 9)
+        init_stars_redraw()
+    }
+
+    sub count_bonus() {
         ; count the bonus into the score, 500 at a time
         while player.bonus != 0 {
             wait_sound()
@@ -277,9 +355,6 @@ main {
             update_status()
             wait_frames(2)
         }
-        wait_frames(60)
-        video.clear_rows(24, 9)
-        init_stars_redraw()
     }
 
     sub wait_frames(ubyte n) {

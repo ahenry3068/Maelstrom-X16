@@ -3,7 +3,7 @@ assets {
     %option ignore_unused
     const ubyte HIRAM_FIRST = 1
     const ubyte THRUST_BANK = 54
-    const ubyte LAST_BANK = 58
+    const ubyte LAST_BANK = 59
     const uword ROCKS_VRAM_END = $d200
     const ubyte ROCK_PAL_BANK = 15
     const ubyte EXPLO_PAL_BANK = 14
@@ -13,13 +13,28 @@ assets {
     const uword ESHOT_VRAM = $d240
     const uword EXPLO_VRAM = $de00
     const uword SHIELD_VRAM = $f600
+    const uword ICON_GUNS_VRAM = $d280
+    const uword ICON_BRAKES_VRAM = $d2c0
+    const uword ICON_MULT2_VRAM = $d300
+    const uword ICON_MULT3_VRAM = $d340
+    const uword ICON_MULT4_VRAM = $d380
+    const uword ICON_MULT5_VRAM = $d3c0
+    const uword ICON_LUCK_VRAM = $fe00
+    const uword ICON_TRIPLE_VRAM = $fe40
+    const uword ICON_LONG_VRAM = $fe80
     const ubyte EXPLO_FRAMES4 = 12
     const ubyte SHIELD_FRAMES4 = 2
     ; first span record (64 bytes each) per set; record N is at bank SPAN_BANK + N/128, $A000 + (N%128)*64
-    const ubyte SHIP_SPAN = 0
-    const ubyte ROCK1_SPAN = 48
-    const ubyte ROCK2_SPAN = 108
-    const ubyte ROCK3_SPAN = 148
+    const uword SHIP_SPAN = 0
+    const uword ROCK1_SPAN = 48
+    const uword ROCK2_SPAN = 108
+    const uword ROCK3_SPAN = 148
+    const uword STEEL_SPAN = 168
+    const uword MINE_SPAN = 208
+    const uword ENEMY1_SPAN = 248
+    const uword ENEMY2_SPAN = 288
+    const uword NOVA_SPAN = 328
+    const uword VORTEX_SPAN = 346
     ; status colours
     const ubyte COLOR_GREY = 2
     const ubyte COLOR_DKGREY = 3
@@ -188,7 +203,7 @@ assets {
     const ubyte SND_LITE_RATE = 15
     const ubyte SND_FULL_BANK = 64
     const ubyte SND_FULL_LAST = 113
-    const ubyte SND_LITE_BANK = 59
+    const ubyte SND_LITE_BANK = 60
     ubyte[37] snd_full_bank = [
         64, 64, 65, 67, 71, 71, 71, 71, 73, 73, 73, 79, 80, 81, 84, 85,
         86, 88, 90, 92, 93, 94, 94, 95, 103, 104, 105, 106, 106, 0, 0, 108,
@@ -207,21 +222,21 @@ assets {
         0, 8589, 2010, 4326, 13317, 12248, 6414
     ]
     ubyte[37] snd_lite_bank = [
-        59, 0, 59, 60, 62, 62, 0, 0, 63, 63, 0, 0, 0, 0, 62, 0,
-        0, 0, 0, 0, 63, 63, 0, 0, 0, 0, 0, 63, 0, 0, 0, 0,
-        62, 63, 0, 0, 0
+        60, 0, 60, 0, 61, 61, 63, 63, 61, 61, 0, 0, 62, 0, 61, 0,
+        0, 0, 0, 0, 62, 63, 0, 0, 0, 0, 0, 63, 0, 0, 0, 0,
+        61, 0, 0, 0, 0
     ]
     uword[37] snd_lite_addr = [
-        40960, 0, 44234, 42083, 42181, 43638, 0, 0, 46528, 43011,
-        0, 0, 0, 0, 46073, 0, 0, 0, 0, 0,
-        41106, 42463, 0, 0, 0, 0, 0, 43469, 0, 0,
-        0, 0, 45034, 44291, 0, 0, 0
+        40960, 0, 44234, 0, 42083, 43540, 46696, 41678, 45975, 47324,
+        0, 0, 42815, 0, 47782, 0, 0, 0, 0, 0,
+        47965, 41130, 0, 0, 0, 0, 0, 47714, 0, 0,
+        0, 0, 44936, 0, 0, 0, 0
     ]
     uword[37] snd_lite_len = [
-        3274, 0, 6041, 16482, 1457, 1396, 0, 0, 1349, 458,
-        0, 0, 0, 0, 3225, 0, 0, 0, 0, 0,
+        3274, 0, 6041, 0, 1457, 1396, 1018, 5018, 1349, 458,
+        0, 0, 5150, 0, 3225, 0, 0, 0, 0, 0,
         1357, 548, 0, 0, 0, 0, 0, 822, 0, 0,
-        0, 0, 1039, 2237, 0, 0, 0
+        0, 0, 1039, 0, 0, 0, 0
     ]
 
     ; title images: name, screen column/row, size in 8x8 tiles

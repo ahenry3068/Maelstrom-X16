@@ -56,12 +56,15 @@ The converted game data in `bin/` is included. To regenerate it from the origina
 - **Rocks:** 4bpp, all 120 frames resident in VRAM ($00000-$0D1FF).
 - **Explosions** (reduced from 23 to 15 colours), **shield** and **shots**: resident at
   $0D200-$0FDFF.
-- **Everything else** (ship, thrust, enemies, shrapnel...): 8bpp in banked RAM (banks 1-56),
-  copied into 1 KB VRAM slots when an object's frame changes.
-- **Collisions:** hit rectangles, then per-row opaque spans of the ship and rock frames,
-  close to the original pixel-mask test.
+- **Everything else** (ship, thrust, enemies, mines, steel rocks, prizes, shrapnel...): 8bpp in
+  banked RAM (banks 1-56), copied into 44 shared 1 KB VRAM slots ($10000-$1AFFF) when an
+  object's frame changes.
+- **Sprites:** 1-3 ship, shield, thrust; 4-21 your shots; 22-39 enemy shots; 40-45 status icons;
+  46-127 up to 82 objects.
+- **Collisions:** hit rectangles, then per-row opaque spans of the ship and of the rock, steel,
+  mine, enemy, nova and vortex frames (banks 57-59), close to the original pixel-mask test.
 - **Sound:** the original 4-channel priority mixer, written in assembly, feeding VERA PCM. Full
-  set at 11 kHz in banks 64-113 on 1 MB+ machines, a reduced set in banks 59-63 otherwise.
+  set at 11 kHz in banks 64-113 on 1 MB+ machines, a reduced set in banks 60-63 otherwise.
 - **Title pictures:** 8bpp tiles on layer 0, loaded into the rock VRAM while the menus are
   shown; starting a game reloads the game data.
 - **Physics:** 12.4 fixed point at 30 logic frames per second, with the velocity, thrust and
@@ -72,8 +75,9 @@ The converted game data in `bin/` is included. To regenerate it from the origina
 - [x] Ship, rocks, shots, explosions, collisions, shields, scoring, lives, waves, bonus
 - [x] Sound
 - [x] Title screen, high scores with name entry, controls screen, zap scores, credits
-- [ ] Enemies, homing mines, steel rocks, vortex, nova, prizes, multipliers, bonuses
-- [ ] Air brakes and the other power-ups
+- [x] Enemy ships, homing mines, steel rocks, vortexes, novas, damaged ships, prizes,
+      multipliers, bonuses
+- [x] Power-ups: machine guns, air brakes, triple fire, long range, luck, shields, freeze, nova blast
 - [ ] The original fonts and the full-screen About pictures
 
 ## Repository layout

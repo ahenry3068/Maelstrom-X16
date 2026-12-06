@@ -11,8 +11,8 @@ Outputs (into ../bin and ../src):
     bin/rocks.s4    rock frames, 4bpp, palette bank ROCK_PAL_BANK (load to VRAM $00000)
     bin/spr8.bin    every other 32x32 frame, 8bpp, packed 8 per 8K bank (load to hiram bank 1)
     bin/thr8.bin    16x16 thrust frames, 8bpp, packed 32 per 8K bank (load after SPR8)
-    bin/spans.bin   per-row opaque spans (left,right) for ship and rock frames, for collisions
-    bin/sprvram.bin shots, explosion (4bpp, bank 14) and shield, load to VRAM $0D200
+    bin/spans.bin   per-row opaque spans (left,right) of ship, rock, steel, mine, enemy, nova, vortex frames
+    bin/sprvram.bin shots, status icons, explosion (4bpp, bank 14), shield: VRAM $0D200-$0FFFF
     bin/sndfull.bin all 35 sounds, signed 8-bit PCM at 11063 Hz (hiram from bank 64, needs 1 MB+)
     bin/sndlite.bin the most important sounds at 5722 Hz (hiram banks 59-63, fits 512 KB)
     bin/NAME.til    title images as 8bpp 8x8 tiles; NAME.pal their colours (logo, gameover, zap)
@@ -52,6 +52,10 @@ SETS8_SMALL = [("THRUST1", 400, 48), ("THRUST2", 500, 48)]
 STAR_MAC = [0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD,
             0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB]
 ROCK_PAL_BANK = 15
+# status-bar icons (Maelstrom_Icon#N.cicn, 8x8 Mac-palette pixels + mask), resident 8bpp 8x8 sprites
+ICONS = [(128, "ICON_GUNS", 0xD280), (129, "ICON_BRAKES", 0xD2C0), (130, "ICON_MULT2", 0xD300),
+         (131, "ICON_MULT3", 0xD340), (132, "ICON_MULT4", 0xD380), (134, "ICON_MULT5", 0xD3C0),
+         (133, "ICON_LUCK", 0xFE00), (135, "ICON_TRIPLE", 0xFE40), (136, "ICON_LONG", 0xFE80)]
 EXPLO_PAL_BANK = 14
 SPRVRAM_BASE = 0xD200
 # Mac colours of the 4x4 shot bitmaps (player.cpp gPlayerShotColors / gEnemyShotColors)
@@ -64,8 +68,8 @@ HIRAM_FIRST_BANK = 1
 SND_FULL_RATE_REG = 29
 SND_LITE_RATE_REG = 15
 SND_FULL_BANK = 64          # needs 1 MB+ of banked RAM
-SND_LITE_BANK = 59          # banks 59-63 on a 512 KB machine
-SND_LITE_BYTES = 5 * 8192
+SND_LITE_BANK = 60          # banks 60-63 on a 512 KB machine
+SND_LITE_BYTES = 4 * 8192
 SND_FIRST_ID = 100
 # title images: (resource id, output name, screen column, screen row) -- tile-aligned placement
 IMAGES = [(129, "logo", 9, 7), (128, "gameover", 21, 16), (102, "zap", 23, 26)]
@@ -88,7 +92,8 @@ KEY_NAMES = {1: "backtick", 2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "
     125: "scroll lock", 126: "pause"}
 SND_LAST_ID = 136
 # lite set, most important first (Maelstrom_Globals.h ids)
-SND_LITE_ORDER = [100, 102, 103, 104, 105, 132, 114, 120, 121, 109, 127, 112, 116, 133, 108, 113]
+SND_LITE_ORDER = [100, 102, 104, 105, 132, 108, 109, 114, 112, 120, 121, 116, 107, 128, 119, 111, 124, 126, 101,
+                  106, 122, 123, 118, 125, 135, 134, 115, 127, 113, 103]
 
 
 def load_palette():
@@ -330,6 +335,16 @@ def main():
     for m in PLAYER_SHOT + ENEMY_SHOT:
         need(q12(mac[m]))
     used8 = sorted({v for d in (big8, small8) for fr in d.values() for px in fr for v in px if v is not None})
+    icon_px = {}
+    for cid, name, _a in ICONS:
+        raw = open(os.path.join(ORIG, f"Maelstrom_Icon#{cid}.cicn"), "rb").read()
+        w = (raw[0] << 8) | raw[1]
+        h = (raw[2] << 8) | raw[3]
+        assert w == 8 and h == 8, name
+        pix = raw[4:4 + 64]
+        msk = raw[4 + 64:4 + 64 + 8]
+        icon_px[name] = [pix[i] if (msk[i // 8] >> (7 - i % 8)) & 1 else None for i in range(64)]
+        used8 = sorted(set(used8) | {v for v in icon_px[name] if v is not None})
     for m in used8:
         need(q12(mac[m]))
     for c, nib in rock_nib.items():
@@ -394,7 +409,9 @@ def main():
     # ---- collision spans for ship and rocks, in hiram after the thrust frames
     span_bank = last_bank + 1
     span_sets = [("SHIP", big8["SHIP"], 32), ("ROCK1", rock_frames["ROCK1"], 32),
-                 ("ROCK2", rock_frames["ROCK2"], 32), ("ROCK3", rock_frames["ROCK3"], 16)]
+                 ("ROCK2", rock_frames["ROCK2"], 32), ("ROCK3", rock_frames["ROCK3"], 16),
+                 ("STEEL", big8["STEEL"], 32), ("MINE", big8["MINE"], 32), ("ENEMY1", big8["ENEMY1"], 32),
+                 ("ENEMY2", big8["ENEMY2"], 32), ("NOVA", big8["NOVA"], 32), ("VORTEX", big8["VORTEX"], 32)]
     span_first = {}
     nspan = 0
     with open(os.path.join(BIN, "spans.bin"), "wb") as f:
@@ -408,7 +425,9 @@ def main():
 
     # ---- resident sprite VRAM block at SPRVRAM_BASE: shots, (ship/thrust slots), explosion, shield
     lay = {"PSHOT": 0xD200, "ESHOT": 0xD240, "EXPLO": 0xDE00, "SHIELD": 0xF600}
-    blk = bytearray(0xFE00 - SPRVRAM_BASE)
+    for _cid, name, addr in ICONS:
+        lay[name] = addr
+    blk = bytearray(0x10000 - SPRVRAM_BASE)
 
     def put(addr, data):
         blk[addr - SPRVRAM_BASE:addr - SPRVRAM_BASE + len(data)] = data
@@ -427,9 +446,11 @@ def main():
             ex.append((na << 4) | nb)
     put(lay["EXPLO"], ex)
     put(lay["SHIELD"], bytes(to8(v) for px in big8["SHIELD"] for v in px))
+    for _cid, name, addr in ICONS:
+        put(addr, bytes(to8(v) for v in icon_px[name]))
     with open(os.path.join(BIN, "sprvram.bin"), "wb") as f:
         f.write(blk)
-    report.append(f"sprvram.bin: VRAM ${SPRVRAM_BASE:05X}-${0xFE00 - 1:05X} (shots, explosion 4bpp, shield)")
+    report.append(f"sprvram.bin: VRAM ${SPRVRAM_BASE:05X}-$0FFFF (shots, status icons, explosion 4bpp, shield)")
 
     # ---- title images: tiles (load after tile 0) and palette (load to palette slot IMAGE_PAL_FIRST)
     image_info = []
@@ -500,7 +521,7 @@ def main():
     o.append(f"    const ubyte SHIELD_FRAMES4 = {len(big8['SHIELD'])}\n")
     o.append("    ; first span record (64 bytes each) per set; record N is at bank SPAN_BANK + N/128, $A000 + (N%128)*64\n")
     for k, v in span_first.items():
-        o.append(f"    const ubyte {k}_SPAN = {v}\n")
+        o.append(f"    const uword {k}_SPAN = {v}\n")
     o.append("    ; status colours\n")
     for k, v in ui_slots.items():
         o.append(f"    const ubyte COLOR_{k} = {v}\n")

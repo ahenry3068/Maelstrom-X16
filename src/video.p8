@@ -8,8 +8,9 @@ video {
     const ubyte CH_HLINE = $40        ; PETSCII horizontal line
     const ubyte CH_BLOCK = $a0        ; reversed space = solid cell
 
-    ; dynamic 1K frame slots in VRAM bank 1 ($10000-$17FFF), for 8bpp objects copied from hiram
-    const ubyte NUM_SLOTS = 32
+    ; dynamic 1K frame slots in VRAM bank 1 ($10000-$1AFFF, up to the text map at $1B000),
+    ; for 8bpp objects copied from hiram
+    const ubyte NUM_SLOTS = 44
     bool[NUM_SLOTS] slot_used
 
     ; layer 1 map location, read back from VERA

@@ -23,6 +23,16 @@ player {
     const ubyte DEAD_DELAY = 90
     const ubyte BONUS_DELAY = 15
     const ubyte SHOT_DURATION = 30
+    const ubyte SPR_ICON0 = 40           ; status-bar icons use sprites 40-45
+    const word AIR_BRAKES_POWER = 5
+    const ubyte LUCK_ODDS = 3
+
+    ; special abilities from prizes (player.h)
+    const ubyte SP_GUNS = $01            ; MACHINE_GUNS: fire while the key is held
+    const ubyte SP_BRAKES = $02          ; AIR_BRAKES
+    const ubyte SP_TRIPLE = $04          ; TRIPLE_FIRE
+    const ubyte SP_LONG = $08            ; LONG_RANGE: shots last twice as long
+    const ubyte SP_LUCK = $80            ; LUCKY_IRISH: 1 in 3 hits does nothing
     const word VEL_MAX = 8 * 16
 
     ; ship state
@@ -32,6 +42,12 @@ player {
     bool exploding
     ubyte dead                       ; counts down while dead, 0 = alive (Alive())
     bool solid
+    ubyte special
+    ubyte bonus_mult = 1
+    ubyte no_thrust                  ; NoThrust: thrusters cut out after a blast
+    bool was_shooting
+    word hit_xv                      ; velocity of the last shot that hit something
+    word hit_yv
     ubyte lives
     uword shield_level
     ubyte auto_shield
@@ -75,11 +91,15 @@ player {
         video.sprite_hide(SPR_THRUST)
         hide_shots(MAX_SHOTS)
         shots_shown = 0
+        video.sprite_regs(SPR_ICON0)
+        repeat 6
+            video.sprite_off()
     }
 
     sub new_game() {
         playing = true
         lives = 3                    ; gStartLives
+        special = 0
         void new_ship()
     }
 
@@ -109,6 +129,8 @@ player {
             void new_ship()
         }
         bonus = 2000                 ; INITIAL_BONUS
+        bonus_mult = 1
+        no_thrust = 0
         cut_bonus = BONUS_DELAY
         auto_shield = SAFE_TIME
         sphase = 0
@@ -157,6 +179,9 @@ player {
             }
         }
 
+        if no_thrust != 0
+            no_thrust--
+
         if dead != 0 {
             dead--
             if dead == 0 {
@@ -173,6 +198,12 @@ player {
             return
         }
 
+        ; air brakes, if a prize gave them to us
+        if input.down[input.K_BRAKE] and (special & SP_BRAKES) != 0 {
+            xvec = brake(xvec)
+            yvec = brake(yvec)
+        }
+
         ; thrust: Accelerate(gVelocityTable[phase]) with the VEL_MAX clamp
         thrusting = input.down[input.K_THRUST]
         if thrusting and not was_thrusting
@@ -180,15 +211,24 @@ player {
         else if was_thrusting and not thrusting
             sound.halt_id(sound.THRUSTER)
         was_thrusting = thrusting
-        if thrusting {
+        if thrusting and no_thrust == 0 {
             xvec = clamp_vel(xvec + assets.vel_h[phase])
             yvec = clamp_vel(yvec + assets.vel_v[phase])
         }
 
-        ; one shot per press of the fire key
-        if input.take(input.K_FIRE) {
-            make_shot()
-            sound.play(sound.SHOT, 2)
+        ; one shot per press of the fire key, or a stream of them with machine guns
+        if input.down[input.K_FIRE] {
+            if not was_shooting or (special & SP_GUNS) != 0 {
+                make_shot(0)
+                sound.play(sound.SHOT, 2)
+                if (special & SP_TRIPLE) != 0 {
+                    make_shot(1)
+                    make_shot(-1)
+                }
+            }
+            was_shooting = true
+        } else {
+            was_shooting = false
         }
 
         ; rotation
@@ -245,6 +285,37 @@ player {
         load_spans()
     }
 
+    sub brake(word v) -> word {
+        if v >= AIR_BRAKES_POWER
+            return v - AIR_BRAKES_POWER
+        if v <= -AIR_BRAKES_POWER
+            return v + AIR_BRAKES_POWER
+        return 0
+    }
+
+    sub accelerate(word xa, word ya) {
+        ; Object::Accelerate for the player (vortex pull, being pushed by what we hit)
+        if exploding or dead != 0
+            return
+        xvec = clamp_vel(xvec + xa)
+        yvec = clamp_vel(yvec + ya)
+    }
+
+    sub shake() {
+        ; Object::Shake during a nova blast
+        if dead != 0 or exploding
+            return
+        word s = math.rnd() as word
+        if xvec < 0
+            xvec = clamp_vel(xvec + s)
+        else
+            xvec = clamp_vel(xvec - s)
+        if yvec < 0
+            yvec = clamp_vel(yvec + s)
+        else
+            yvec = clamp_vel(yvec - s)
+    }
+
     sub clamp_vel(word v) -> word {
         if v > VEL_MAX
             return VEL_MAX
@@ -273,20 +344,24 @@ player {
     }
 
     sub damage() {
-        ; BeenDamaged(PLAYER_HITS): unless shielded, the ship blows up
+        ; BeenDamaged / BeenShot / BeenRunOver: unless shielded or lucky, the ship blows up
         if exploding or dead != 0 or shielded or auto_shield != 0
             return
+        if (special & SP_LUCK) != 0 and math.randrange(LUCK_ODDS) == 0 {
+            sound.play(sound.LUCKY, 4)
+            return
+        }
         explode()
     }
 
     sub explode() {
         ; Player::Explode(): two pieces of shrapnel, then the ship explosion
-        word xv1 = (math.randrange(8) as word) + 16
-        word yv1 = shrapnel_yvel()
-        obj.make_shrapnel(obj.T_SHRAP1, x, y, xv1, yv1)
-        word xv2 = -((math.randrange(8) as word) + 16)
-        word yv2 = shrapnel_yvel()
-        obj.make_shrapnel(obj.T_SHRAP2, x, y, xv2, yv2)
+        obj.shrapnel_pair(x, y)
+        ; we may keep the luck, but lose the other special abilities
+        if (special & SP_LUCK) != 0 and math.randrange(LUCK_ODDS) == 0
+            special &= ~SP_LUCK
+        else
+            special = 0
 
         sound.halt_id(sound.THRUSTER)
         sound.play(sound.SHIP_HIT, 3)
@@ -303,15 +378,6 @@ player {
         show_ship_frame(assets.SHIPEXP_FIRST)
     }
 
-    sub shrapnel_yvel() -> word {
-        word v = 0
-        while v == 0
-            v = (math.randrange(16) as word) - 8
-        if v > 0
-            return v + 16
-        return v - 16
-    }
-
     ; ---------------------------------------------------------------- collisions
 
     sub overlaps(word l, word t, word r, word b) -> bool {
@@ -325,10 +391,11 @@ player {
         return true
     }
 
-    sub span_collide(ubyte rec, word ox, word oy) -> bool {
+    sub span_collide(uword first, ubyte frame, word ox, word oy) -> bool {
         ; pixel-row test: for each row both sprites share, do their opaque spans overlap?
-        if rec == obj.NO_SPAN
+        if first == obj.NO_SPAN
             return true
+        uword rec = first + frame
         word dx = ox - (x >> 4)
         word dy = oy - (y >> 4)
         uword p = video.span_ptr(rec)
@@ -353,17 +420,31 @@ player {
 
     ; ---------------------------------------------------------------- shots
 
-    sub make_shot() {
+    sub make_shot(byte offset) {
         if numshots == MAX_SHOTS
             return
         ubyte n = numshots
+        ; the barrel: our phase, one either side for triple fire
+        ubyte sp = phase
+        if offset > 0 {
+            sp++
+            if sp == assets.SHIP_FRAMES
+                sp = 0
+        } else if offset < 0 {
+            if sp == 0
+                sp = assets.SHIP_FRAMES - 1
+            else
+                sp--
+        }
         ; velocity: gVelocityTable << SHOT_SCALE_FACTOR, plus the ship's own
-        shot_xv[n] = ((assets.vel_h[phase] as word) << 4) + xvec
-        shot_yv[n] = ((assets.vel_v[phase] as word) << 4) + yvec
+        shot_xv[n] = ((assets.vel_h[sp] as word) << 4) + xvec
+        shot_yv[n] = ((assets.vel_v[sp] as word) << 4) + yvec
         ; start in the middle of the ship: ((SPRITES_WIDTH/2)-2) << SPRITE_PRECISION, minus one step
         shot_x[n] = x + 14 * 16 - xvec
         shot_y[n] = y + 14 * 16 - yvec
         shot_ttl[n] = SHOT_DURATION
+        if (special & SP_LONG) != 0
+            shot_ttl[n] = SHOT_DURATION * 2
         numshots++
     }
 
@@ -400,6 +481,8 @@ player {
             word sx = shot_x[n] >> 4
             word sy = shot_y[n] >> 4
             if sx + 4 >= l and sx <= r and sy + 4 >= t and sy <= b {
+                hit_xv = shot_xv[n]
+                hit_yv = shot_yv[n]
                 kill_shot(n)
                 return true
             }
@@ -433,7 +516,7 @@ player {
             video.sprite_hide(SPR_SHIELD)
         }
 
-        if visible and thrusting {
+        if visible and thrusting and no_thrust == 0 {
             video.sprite_set(SPR_THRUST, thrust_slot >> 5, sprites.COLORS_256,
                              (x + assets.thrust_h[phase]) >> 4, (y + assets.thrust_v[phase]) >> 4, video.ATTR_16)
         } else {
@@ -453,5 +536,37 @@ player {
             n++
         }
         shots_shown = numshots
+    }
+
+    ; ---------------------------------------------------------------- status-bar icons
+
+    uword[4] mult_icons = [assets.ICON_MULT2_VRAM, assets.ICON_MULT3_VRAM, assets.ICON_MULT4_VRAM, assets.ICON_MULT5_VRAM]
+
+    sub push_icons() {
+        ; the bonus multiplier and the special abilities, right of the bonus (DrawStatus)
+        video.sprite_regs(SPR_ICON0)
+        uword m = 0
+        if bonus_mult >= 2 and bonus_mult <= 5
+            m = mult_icons[bonus_mult - 2]
+        icon(m, 578)
+        icon(when_special(SP_GUNS, assets.ICON_GUNS_VRAM), 590)
+        icon(when_special(SP_BRAKES, assets.ICON_BRAKES_VRAM), 600)
+        icon(when_special(SP_LUCK, assets.ICON_LUCK_VRAM), 610)
+        icon(when_special(SP_TRIPLE, assets.ICON_TRIPLE_VRAM), 620)
+        icon(when_special(SP_LONG, assets.ICON_LONG_VRAM), 630)
+    }
+
+    sub when_special(ubyte flag, uword vaddr) -> uword {
+        if (special & flag) != 0
+            return vaddr
+        return 0
+    }
+
+    sub icon(uword vaddr, word ix) {
+        ; one 8x8 icon sprite at the current attribute position, or hidden when vaddr is 0
+        if vaddr == 0
+            video.sprite_off()
+        else
+            video.sprite_write(vaddr >> 5, sprites.COLORS_256, ix, 472, video.ATTR_8)
     }
 }
