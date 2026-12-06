@@ -1,0 +1,574 @@
+#!/usr/bin/env python3
+"""Convert Maelstrom's Mac resource-fork assets into Commander X16 / VERA data.
+
+Inputs (from the Maelstrom source tree, copied into ../orig):
+    Maelstrom_Sprites   Mac resource fork with icl8/ICN# (32x32) and ics8/ics# (16x16) icons
+    colortable.h        Maelstrom's 256-colour Mac palette
+    init.cpp            ship velocity / thrust / shot origin tables
+
+Outputs (into ../bin and ../src):
+    bin/pal.bin     512 bytes, VERA palette (load to VRAM $1FA00)
+    bin/rocks.s4    rock frames, 4bpp, palette bank ROCK_PAL_BANK (load to VRAM $00000)
+    bin/spr8.bin    every other 32x32 frame, 8bpp, packed 8 per 8K bank (load to hiram bank 1)
+    bin/thr8.bin    16x16 thrust frames, 8bpp, packed 32 per 8K bank (load after SPR8)
+    bin/spans.bin   per-row opaque spans (left,right) for ship and rock frames, for collisions
+    bin/sprvram.bin shots, explosion (4bpp, bank 14) and shield, load to VRAM $0D200
+    bin/sndfull.bin all 35 sounds, signed 8-bit PCM at 11063 Hz (hiram from bank 64, needs 1 MB+)
+    bin/sndlite.bin the most important sounds at 5722 Hz (hiram banks 59-63, fits 512 KB)
+    bin/NAME.til    title images as 8bpp 8x8 tiles; NAME.pal their colours (logo, gameover, zap)
+    src/assets.p8   generated Prog8 constants and tables
+    report.txt      colour statistics per sprite set
+
+Palette layout (VERA indices):
+    0           black: background and sprite transparency
+    1           white (text)
+    2..         star colours, then every colour used by 8bpp sprites
+    240..255    4bpp bank 15: rock colours (index 240 itself unused: nibble 0 = transparent)
+"""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from macres import MacResource  # noqa: E402
+
+ROOT = os.path.dirname(HERE)
+ORIG = os.path.join(ROOT, "orig")
+BIN = os.path.join(ROOT, "bin")
+SRC = os.path.join(ROOT, "src")
+
+# (name, base resource id, frame count, small?) -- straight from init.cpp LoadSprite calls
+ROCK_SETS = [("ROCK1", 500, 60, False), ("ROCK2", 400, 40, False), ("ROCK3", 300, 20, True)]
+SETS8 = [
+    ("SHIP", 200, 48), ("EXPLO", 600, 12),
+    ("MULT2", 2000, 1), ("MULT3", 2002, 1), ("MULT4", 2004, 1), ("MULT5", 2006, 1),
+    ("STEEL", 700, 40), ("PRIZE", 800, 30), ("BONUS", 900, 10), ("POINT", 1000, 6),
+    ("VORTEX", 1100, 10), ("MINE", 1200, 40), ("SHIELD", 1300, 2), ("NOVA", 1400, 18),
+    ("SHIPEXP", 1500, 21), ("SHRAP1", 1800, 50), ("SHRAP2", 1900, 42), ("DAMAGED", 1600, 10),
+    ("ENEMY1", 1700, 40), ("ENEMY2", 2100, 40),
+]
+SETS8_SMALL = [("THRUST1", 400, 48), ("THRUST2", 500, 48)]
+STAR_MAC = [0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD,
+            0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB]
+ROCK_PAL_BANK = 15
+EXPLO_PAL_BANK = 14
+SPRVRAM_BASE = 0xD200
+# Mac colours of the 4x4 shot bitmaps (player.cpp gPlayerShotColors / gEnemyShotColors)
+PLAYER_SHOT = [0xF0,0xCC,0xCC,0xF0, 0xCC,0x96,0xC6,0xCC, 0xCC,0xC6,0xC6,0xCC, 0xF0,0xCC,0xCC,0xF0]
+ENEMY_SHOT = [0xDC,0xDA,0xDA,0xDC, 0xDA,0x17,0x23,0xDA, 0xDA,0x23,0x23,0xDA, 0xDC,0xDA,0xDA,0xDC]
+# status-bar colours: name -> 8-bit RGB (ourGrey is 30000>>8,30000>>8,0xFF in game.cpp)
+UI_COLORS = [('GREY', (117,117,255)), ('DKGREY', (85,85,85)), ('RED', (255,0,0)), ('GREEN', (0,204,0)), ('YELLOW', (255,255,0)), ('MIDGREY', (117,117,117))]
+HIRAM_FIRST_BANK = 1
+# sound: VERA PCM rate register values and the sample rates they give (48828.125 * r / 128)
+SND_FULL_RATE_REG = 29
+SND_LITE_RATE_REG = 15
+SND_FULL_BANK = 64          # needs 1 MB+ of banked RAM
+SND_LITE_BANK = 59          # banks 59-63 on a 512 KB machine
+SND_LITE_BYTES = 5 * 8192
+SND_FIRST_ID = 100
+# title images: (resource id, output name, screen column, screen row) -- tile-aligned placement
+IMAGES = [(129, "logo", 9, 7), (128, "gameover", 21, 16), (102, "zap", 23, 26)]
+IMAGE_PAL_FIRST = 8          # palette slots 8..223 hold an image's colours while it is shown (after the UI colours)
+IMAGE_PAL_LAST = 223
+# X16 keynum names (x16-rom inc/keycode.inc), shown on the controls screen
+KEY_NAMES = {1: "backtick", 2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "7", 9: "8", 10: "9", 11: "0",
+    12: "-", 13: "=", 15: "backspace", 16: "tab", 17: "q", 18: "w", 19: "e", 20: "r", 21: "t", 22: "y",
+    23: "u", 24: "i", 25: "o", 26: "p", 27: "[", 28: "]", 29: "backslash", 30: "caps lock", 31: "a", 32: "s",
+    33: "d", 34: "f", 35: "g", 36: "h", 37: "j", 38: "k", 39: "l", 40: ";", 41: "'", 43: "return",
+    44: "left shift", 46: "z", 47: "x", 48: "c", 49: "v", 50: "b", 51: "n", 52: "m", 53: ",", 54: ".",
+    55: "/", 57: "right shift", 58: "left ctrl", 59: "left gui", 60: "left alt", 61: "space",
+    62: "right alt", 63: "right gui", 64: "right ctrl", 65: "menu", 75: "insert", 76: "delete",
+    79: "left arrow", 80: "home", 81: "end", 83: "up arrow", 84: "down arrow", 85: "page up",
+    86: "page down", 89: "right arrow", 90: "num lock", 91: "keypad 7", 92: "keypad 4", 93: "keypad 1",
+    95: "keypad /", 96: "keypad 8", 97: "keypad 5", 98: "keypad 2", 99: "keypad 0", 100: "keypad *",
+    101: "keypad 9", 102: "keypad 6", 103: "keypad 3", 104: "keypad .", 105: "keypad -", 106: "keypad +",
+    108: "keypad enter", 110: "esc", 112: "f1", 113: "f2", 114: "f3", 115: "f4", 116: "f5", 117: "f6",
+    118: "f7", 119: "f8", 120: "f9", 121: "f10", 122: "f11", 123: "f12", 124: "print screen",
+    125: "scroll lock", 126: "pause"}
+SND_LAST_ID = 136
+# lite set, most important first (Maelstrom_Globals.h ids)
+SND_LITE_ORDER = [100, 102, 103, 104, 105, 132, 114, 120, 121, 109, 127, 112, 116, 133, 108, 113]
+
+
+def load_palette():
+    txt = open(os.path.join(ORIG, "colortable.h")).read()
+    ents = re.findall(r"\{ 0x(..), 0x(..), 0x(..), 0x..\ }", txt)[:256]
+    assert len(ents) == 256
+    return [tuple(int(v, 16) for v in e) for e in ents]
+
+
+def q12(rgb):
+    """8-bit RGB -> VERA 4-bit-per-channel, rounded."""
+    return tuple(min(15, (v + 8) // 17) for v in rgb)
+
+
+def read_frame(res, base, i, small):
+    w = 16 if small else 32
+    img = res.get("ics8" if small else "icl8", base + i)
+    msk = res.get("ics#" if small else "ICN#", base + i)[(32 if small else 128):]
+    px = []
+    for p in range(w * w):
+        opaque = (msk[p // 8] >> (7 - p % 8)) & 1
+        px.append(img[p] if opaque else None)
+    return w, px
+
+
+def hit_rect(frames, w):
+    """Union of opaque pixels over all frames, same as LoadSprite()."""
+    l, t, r, b = w, w, 0, 0
+    for px in frames:
+        for p, v in enumerate(px):
+            if v is not None:
+                x, y = p % w, p // w
+                l, t, r, b = min(l, x), min(t, y), max(r, x), max(b, y)
+    return l, t, r, b
+
+
+def reduce_colours(pixels_rgb, n):
+    """Pick n 12-bit colours for a list of 8-bit RGB pixels (median cut, count weighted).
+    Returns (palette list of 12-bit tuples, dict 8-bit rgb -> palette index 0..n-1)."""
+    from collections import Counter
+    counts = Counter(pixels_rgb)
+    boxes = [list(counts.items())]
+    while len(boxes) < n:
+        # split the box with the largest weighted channel range
+        best, best_score = None, -1
+        for bi, box in enumerate(boxes):
+            if len(box) < 2:
+                continue
+            for ch in range(3):
+                vals = [c[ch] for c, _ in box]
+                score = (max(vals) - min(vals)) * sum(w for _, w in box)
+                if score > best_score:
+                    best, best_score, best_ch = bi, score, ch
+        if best is None:
+            break
+        box = sorted(boxes.pop(best), key=lambda cw: cw[0][best_ch])
+        total = sum(w for _, w in box)
+        acc, cut = 0, 1
+        for i, (_, w) in enumerate(box):
+            acc += w
+            if acc >= total / 2:
+                cut = max(1, min(len(box) - 1, i + 1))
+                break
+        boxes += [box[:cut], box[cut:]]
+    pal, mapping = [], {}
+    for box in boxes:
+        total = sum(w for _, w in box)
+        avg = tuple(sum(c[ch] * w for c, w in box) / total for ch in range(3))
+        pal.append(q12(tuple(int(round(v)) for v in avg)))
+        for c, _ in box:
+            mapping[c] = len(pal) - 1
+    return pal, mapping
+
+
+def spans(px, w):
+    """64 bytes: for each of 32 rows the leftmost and rightmost opaque x, or (255, 0) if empty."""
+    out = bytearray()
+    for y in range(32):
+        xs = [x for x in range(w) if y < w and px[y * w + x] is not None]
+        out += bytes([min(xs), max(xs)]) if xs else bytes([255, 0])
+    return out
+
+
+def read_sounds(path):
+    """Mac 'snd ' resources -> {id: (rate_hz, bytes of unsigned 8-bit samples)}."""
+    import struct
+    res = MacResource(open(path, "rb").read())
+    out = {}
+    for (t, rid), d in res.res.items():
+        if t != "snd ":
+            continue
+        (ver,) = struct.unpack(">H", d[0:2])
+        p = 2
+        if ver == 1:
+            (nt,) = struct.unpack(">H", d[p:p + 2])
+            p += 2 + nt * 6
+        else:
+            p += 2
+        _ncmd, _cmd, _p1, off = struct.unpack(">HHHI", d[p:p + 10])
+        _so, n, rate, _ls, _le = struct.unpack(">IIIII", d[off:off + 20])
+        data = d[off + 22:off + 22 + n]
+        out[rid] = (rate / 65536.0, data)
+    return out
+
+
+def resample_signed(data, src_hz, dst_hz):
+    """Linear resample unsigned 8-bit samples, return signed 8-bit (two's complement) bytes."""
+    n_out = int(len(data) * dst_hz / src_hz)
+    out = bytearray(n_out)
+    for i in range(n_out):
+        pos = i * src_hz / dst_hz
+        a = int(pos)
+        f = pos - a
+        s0 = data[min(a, len(data) - 1)]
+        s1 = data[min(a + 1, len(data) - 1)]
+        v = int(round(s0 + (s1 - s0) * f)) - 128
+        out[i] = v & 0xFF
+    return bytes(out)
+
+
+def pack_sounds(sounds, ids, dst_hz, first_bank, limit=None):
+    """Concatenate resampled sounds into one hiram blob; return (blob, {id: (bank, addr, len)})."""
+    blob = bytearray()
+    table = {}
+    for rid in ids:
+        src_hz, data = sounds[rid]
+        pcm = resample_signed(data, src_hz, dst_hz)
+        if limit is not None and len(blob) + len(pcm) > limit:
+            continue
+        off = len(blob)
+        table[rid] = (first_bank + off // 8192, 0xA000 + off % 8192, len(pcm))
+        blob += pcm
+    return bytes(blob), table
+
+
+def convert_image(path, pal_first, pal_last):
+    """8-bit BMP -> (tiles bytes for 8x8 8bpp tiles row-major, palette bytes, w_tiles, h_tiles).
+    Colour 0 stays transparent black; every other colour gets a slot from pal_first."""
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    w, h = im.size
+    wt, ht = (w + 7) // 8, (h + 7) // 8
+    px = [im.getpixel((i % w, i // w)) for i in range(w * h)]
+    nslots = pal_last - pal_first + 1
+    opaque = [c for c in px if q12(c) != (0, 0, 0)]
+    distinct = sorted({q12(c) for c in opaque})
+    if len(distinct) <= nslots:
+        pal = distinct
+        idx_of = {c: i for i, c in enumerate(pal)}
+        lookup = lambda c: idx_of[q12(c)]
+    else:
+        pal, mapping = reduce_colours(opaque, nslots)
+        lookup = lambda c: mapping[c]
+    tiles = bytearray()
+    for ty in range(ht):
+        for tx in range(wt):
+            for y in range(8):
+                for x in range(8):
+                    X, Y = tx * 8 + x, ty * 8 + y
+                    if X >= w or Y >= h:
+                        tiles.append(0)
+                        continue
+                    c = px[Y * w + X]
+                    tiles.append(0 if q12(c) == (0, 0, 0) else pal_first + lookup(c))
+    palb = bytearray()
+    for r, g, b in pal:
+        palb += bytes([(g << 4) | b, r])
+    return bytes(tiles), bytes(palb), wt, ht, len(pal)
+
+
+def to_screencodes(text):
+    """ASCII -> X16 upper/graphics charset screen codes (letters shown as capitals)."""
+    out = bytearray()
+    for ch in text.upper():
+        o = ord(ch)
+        if 0x41 <= o <= 0x5A:
+            out.append(o - 0x40)
+        elif 0x20 <= o <= 0x3F:
+            out.append(o)
+        else:
+            out.append(0x20)
+    return bytes(out)
+
+
+def parse_table(src, name):
+    """Parse `name[i].h = expr;` / `.v` assignments from init.cpp into a list of (h, v)."""
+    hs, vs = {}, {}
+    for idx, comp, expr in re.findall(name + r"\[(\d+)\]\.([hv])\s*=\s*([^;]+);", src):
+        val = eval(expr.replace("SCALE_FACTOR", "16").replace("xx", "30"), {"__builtins__": {}})
+        (hs if comp == "h" else vs)[int(idx)] = val
+    n = max(hs) + 1
+    return [(hs[i], vs[i]) for i in range(n)]
+
+
+def p8_array(kind, name, values, per_line=16):
+    lines = []
+    for i in range(0, len(values), per_line):
+        lines.append("        " + ", ".join(str(v) for v in values[i:i + per_line]))
+    return f"    {kind}[{len(values)}] {name} = [\n" + ",\n".join(lines) + "\n    ]\n"
+
+
+def main():
+    os.makedirs(BIN, exist_ok=True)
+    os.makedirs(SRC, exist_ok=True)
+    mac = load_palette()
+    res = MacResource(open(os.path.join(ORIG, "Maelstrom_Sprites"), "rb").read())
+    report = []
+
+    # ---- read all frames
+    rock_frames = {n: [read_frame(res, b, i, s)[1] for i in range(c)] for n, b, c, s in ROCK_SETS}
+    big8 = {n: [read_frame(res, b, i, False)[1] for i in range(c)] for n, b, c in SETS8}
+    small8 = {n: [read_frame(res, b, i, True)[1] for i in range(c)] for n, b, c in SETS8_SMALL}
+
+    # ---- palette: 4bpp rock bank
+    rock_cols = sorted({q12(mac[v]) for fr in rock_frames.values() for px in fr for v in px if v is not None})
+    if len(rock_cols) > 15:
+        sys.exit(f"rock sets use {len(rock_cols)} colours, more than 15: cannot be 4bpp")
+    rock_nib = {c: i + 1 for i, c in enumerate(rock_cols)}
+
+    # ---- palette: everything else in slots 1..(ROCK_PAL_BANK*16-1)
+    vera = [None] * 256
+    vera[0] = (0, 0, 0)
+    vera[1] = (15, 15, 15)
+    slot_of = {(15, 15, 15): 1}
+    nxt = 2
+
+    def need(c):
+        nonlocal nxt
+        if c not in slot_of:
+            if nxt >= EXPLO_PAL_BANK * 16:
+                sys.exit("palette overflow: too many distinct 8bpp colours")
+            slot_of[c] = nxt
+            vera[nxt] = c
+            nxt += 1
+        return slot_of[c]
+
+    ui_slots = {name: need(q12(rgb)) for name, rgb in UI_COLORS}
+    star_slots = [need(q12(mac[m])) for m in STAR_MAC]
+    for m in PLAYER_SHOT + ENEMY_SHOT:
+        need(q12(mac[m]))
+    used8 = sorted({v for d in (big8, small8) for fr in d.values() for px in fr for v in px if v is not None})
+    for m in used8:
+        need(q12(mac[m]))
+    for c, nib in rock_nib.items():
+        vera[ROCK_PAL_BANK * 16 + nib] = c
+    # explosion: 23 colours, reduced to 15 for a 4bpp bank so all 12 frames can stay in VRAM
+    explo_frames = big8["EXPLO"]
+    explo_pal, explo_map = reduce_colours([mac[v] for px in explo_frames for v in px if v is not None], 15)
+    for i, c in enumerate(explo_pal):
+        vera[EXPLO_PAL_BANK * 16 + 1 + i] = c
+    for i in range(256):
+        if vera[i] is None:
+            vera[i] = (0, 0, 0)
+    with open(os.path.join(BIN, "pal.bin"), "wb") as f:
+        for r, g, b in vera:
+            f.write(bytes([(g << 4) | b, r]))
+    report.append(f"palette: {nxt} slots used below the 4bpp banks, explosion bank {EXPLO_PAL_BANK} uses {len(explo_pal)}, rock bank {ROCK_PAL_BANK} uses {len(rock_cols)} colours")
+
+    # ---- rocks, 4bpp, into VRAM
+    vram_off = 0
+    rock_info = {}
+    with open(os.path.join(BIN, "rocks.s4"), "wb") as f:
+        for name, _b, cnt, small in ROCK_SETS:
+            w = 16 if small else 32
+            rock_info[name] = (vram_off, cnt, w, hit_rect(rock_frames[name], w))
+            for px in rock_frames[name]:
+                out = bytearray()
+                for p in range(0, w * w, 2):
+                    a, b = px[p], px[p + 1]
+                    na = 0 if a is None else rock_nib[q12(mac[a])]
+                    nb = 0 if b is None else rock_nib[q12(mac[b])]
+                    out.append((na << 4) | nb)
+                f.write(out)
+                vram_off += len(out)
+    rocks_end = vram_off
+    report.append(f"rocks.s4: {rocks_end} bytes of VRAM ($00000-${rocks_end - 1:05X})")
+
+    def to8(v):
+        return 0 if v is None else slot_of[q12(mac[v])]
+
+    # ---- 32x32 8bpp sets, packed contiguously into hiram (8 frames per bank)
+    info8 = {}
+    gframe = 0
+    with open(os.path.join(BIN, "spr8.bin"), "wb") as f:
+        for name, _b, cnt in SETS8:
+            info8[name] = (gframe, cnt, hit_rect(big8[name], 32))
+            for px in big8[name]:
+                f.write(bytes(to8(v) for v in px))
+            gframe += cnt
+    big_total = gframe
+    thr_bank = HIRAM_FIRST_BANK + (big_total * 1024 + 8191) // 8192
+    info16 = {}
+    sframe = 0
+    with open(os.path.join(BIN, "thr8.bin"), "wb") as f:
+        for name, _b, cnt in SETS8_SMALL:
+            info16[name] = (sframe, cnt)
+            for px in small8[name]:
+                f.write(bytes(to8(v) for v in px))
+            sframe += cnt
+    thr_last = thr_bank + (sframe * 256 - 1) // 8192
+    last_bank = thr_last
+
+    # ---- collision spans for ship and rocks, in hiram after the thrust frames
+    span_bank = last_bank + 1
+    span_sets = [("SHIP", big8["SHIP"], 32), ("ROCK1", rock_frames["ROCK1"], 32),
+                 ("ROCK2", rock_frames["ROCK2"], 32), ("ROCK3", rock_frames["ROCK3"], 16)]
+    span_first = {}
+    nspan = 0
+    with open(os.path.join(BIN, "spans.bin"), "wb") as f:
+        for name, frames, w in span_sets:
+            span_first[name] = nspan
+            for px in frames:
+                f.write(spans(px, w))
+                nspan += 1
+    last_bank = span_bank + (nspan * 64 - 1) // 8192
+    report.append(f"spans.bin: {nspan} frames x 64 bytes, hiram banks {span_bank}-{last_bank}")
+
+    # ---- resident sprite VRAM block at SPRVRAM_BASE: shots, (ship/thrust slots), explosion, shield
+    lay = {"PSHOT": 0xD200, "ESHOT": 0xD240, "EXPLO": 0xDE00, "SHIELD": 0xF600}
+    blk = bytearray(0xFE00 - SPRVRAM_BASE)
+
+    def put(addr, data):
+        blk[addr - SPRVRAM_BASE:addr - SPRVRAM_BASE + len(data)] = data
+
+    for key, cols in (("PSHOT", PLAYER_SHOT), ("ESHOT", ENEMY_SHOT)):
+        sh = bytearray(64)
+        for y in range(4):
+            for x in range(4):
+                sh[y * 8 + x] = slot_of[q12(mac[cols[y * 4 + x]])]
+        put(lay[key], sh)
+    ex = bytearray()
+    for px in explo_frames:
+        for p in range(0, 1024, 2):
+            na = 0 if px[p] is None else explo_map[mac[px[p]]] + 1
+            nb = 0 if px[p + 1] is None else explo_map[mac[px[p + 1]]] + 1
+            ex.append((na << 4) | nb)
+    put(lay["EXPLO"], ex)
+    put(lay["SHIELD"], bytes(to8(v) for px in big8["SHIELD"] for v in px))
+    with open(os.path.join(BIN, "sprvram.bin"), "wb") as f:
+        f.write(blk)
+    report.append(f"sprvram.bin: VRAM ${SPRVRAM_BASE:05X}-${0xFE00 - 1:05X} (shots, explosion 4bpp, shield)")
+
+    # ---- title images: tiles (load after tile 0) and palette (load to palette slot IMAGE_PAL_FIRST)
+    image_info = []
+    for rid, name, col, row in IMAGES:
+        tiles, palb, wt, ht, npal = convert_image(os.path.join(ORIG, f"Maelstrom_Titles#{rid}.bmp"),
+                                                  IMAGE_PAL_FIRST, IMAGE_PAL_LAST)
+        with open(os.path.join(BIN, f"{name}.til"), "wb") as f:
+            f.write(tiles)
+        with open(os.path.join(BIN, f"{name}.pal"), "wb") as f:
+            f.write(palb)
+        image_info.append((name, col, row, wt, ht))
+        report.append(f"{name}.til/.pal: {wt}x{ht} tiles, {len(tiles)} bytes, {npal} colours")
+
+    # ---- default high scores from the original Maelstrom-Scores file
+    import struct
+    sc = open(os.path.join(ORIG, "Maelstrom-Scores"), "rb").read()
+    default_scores = []
+    for i in range(10):
+        e = sc[i * 28:(i + 1) * 28]
+        nm = e[:20].split(b"\0")[0].decode("latin1")[:15]
+        wave, score = struct.unpack(">II", e[20:28])
+        default_scores.append((nm, wave, score))
+
+    # ---- sounds: full set (1 MB+ machines) and lite set (512 KB)
+    sounds = read_sounds(os.path.join(ORIG, "Maelstrom_Sounds"))
+    full_hz = 48828.125 * SND_FULL_RATE_REG / 128
+    lite_hz = 48828.125 * SND_LITE_RATE_REG / 128
+    full_blob, full_tab = pack_sounds(sounds, sorted(sounds), full_hz, SND_FULL_BANK)
+    lite_blob, lite_tab = pack_sounds(sounds, SND_LITE_ORDER, lite_hz, SND_LITE_BANK, SND_LITE_BYTES)
+    with open(os.path.join(BIN, "sndfull.bin"), "wb") as f:
+        f.write(full_blob)
+    with open(os.path.join(BIN, "sndlite.bin"), "wb") as f:
+        f.write(lite_blob)
+    full_last = SND_FULL_BANK + (len(full_blob) - 1) // 8192
+    report.append(f"sndfull.bin: {len(sounds)} sounds, {len(full_blob)} bytes at {full_hz:.0f} Hz, hiram banks {SND_FULL_BANK}-{full_last}")
+    report.append(f"sndlite.bin: {len(lite_tab)} sounds, {len(lite_blob)} bytes at {lite_hz:.0f} Hz, hiram banks {SND_LITE_BANK}-{SND_LITE_BANK + (len(lite_blob) - 1) // 8192}")
+    report.append("  lite ids: " + " ".join(str(i) for i in lite_tab))
+    report.append(f"spr8.bin: {big_total} frames, {big_total} KB, hiram banks {HIRAM_FIRST_BANK}-{thr_bank - 1}")
+    report.append(f"thr8.bin: {sframe} frames, {sframe * 256} bytes, hiram banks {thr_bank}-{thr_last}")
+    report.append("")
+    report.append("per-set colours (12-bit distinct):")
+    for name, fr in list(rock_frames.items()) + list(big8.items()) + list(small8.items()):
+        cols = {q12(mac[v]) for px in fr for v in px if v is not None}
+        report.append(f"  {name:8} frames={len(fr):3} colours={len(cols):3}")
+
+    # ---- tables from init.cpp
+    init_src = open(os.path.join(ORIG, "init.cpp")).read()
+    vel = parse_table(init_src, "gVelocityTable")
+    thr = parse_table(init_src, "gThrustOrigins")
+    shot = parse_table(init_src, "gShotOrigins")
+    assert len(vel) == len(thr) == len(shot) == 48
+
+    # ---- generated Prog8 source
+    o = []
+    o.append("; GENERATED by tools/convert_assets.py -- do not edit by hand\n")
+    o.append("assets {\n    %option ignore_unused\n")
+    o.append(f"    const ubyte HIRAM_FIRST = {HIRAM_FIRST_BANK}\n")
+    o.append(f"    const ubyte THRUST_BANK = {thr_bank}\n")
+    o.append(f"    const ubyte LAST_BANK = {last_bank}\n")
+    o.append(f"    const uword ROCKS_VRAM_END = ${rocks_end:04x}\n")
+    o.append(f"    const ubyte ROCK_PAL_BANK = {ROCK_PAL_BANK}\n")
+    o.append(f"    const ubyte EXPLO_PAL_BANK = {EXPLO_PAL_BANK}\n")
+    o.append(f"    const ubyte SPAN_BANK = {span_bank}\n")
+    o.append(f"    const uword SPRVRAM_BASE = ${SPRVRAM_BASE:04x}\n")
+    for k, v in lay.items():
+        o.append(f"    const uword {k}_VRAM = ${v:04x}\n")
+    o.append(f"    const ubyte EXPLO_FRAMES4 = {len(explo_frames)}\n")
+    o.append(f"    const ubyte SHIELD_FRAMES4 = {len(big8['SHIELD'])}\n")
+    o.append("    ; first span record (64 bytes each) per set; record N is at bank SPAN_BANK + N/128, $A000 + (N%128)*64\n")
+    for k, v in span_first.items():
+        o.append(f"    const ubyte {k}_SPAN = {v}\n")
+    o.append("    ; status colours\n")
+    for k, v in ui_slots.items():
+        o.append(f"    const ubyte COLOR_{k} = {v}\n")
+    o.append("    const ubyte COLOR_WHITE = 1\n\n")
+    o.append("    ; 4bpp rocks resident in VRAM bank 0: start address, frames, size, hit rect (l,t,r,b)\n")
+    for name, (off, cnt, w, (l, t, r, b)) in rock_info.items():
+        o.append(f"    const uword {name}_VRAM = ${off:04x}\n")
+        o.append(f"    const ubyte {name}_FRAMES = {cnt}\n")
+        o.append(f"    const ubyte {name}_SIZE = {w}\n")
+        o.append(f"    const ubyte {name}_HIT_L = {l}\n    const ubyte {name}_HIT_T = {t}\n")
+        o.append(f"    const ubyte {name}_HIT_R = {r}\n    const ubyte {name}_HIT_B = {b}\n")
+    o.append("\n    ; 8bpp 32x32 sets in hiram: first global frame number, frames, hit rect\n")
+    o.append("    ; frame G lives in bank HIRAM_FIRST + G/8, at $A000 + (G%8)*1024\n")
+    for name, (first, cnt, (l, t, r, b)) in info8.items():
+        o.append(f"    const uword {name}_FIRST = {first}\n    const ubyte {name}_FRAMES = {cnt}\n")
+        o.append(f"    const ubyte {name}_HIT_L = {l}\n    const ubyte {name}_HIT_T = {t}\n")
+        o.append(f"    const ubyte {name}_HIT_R = {r}\n    const ubyte {name}_HIT_B = {b}\n")
+    o.append("\n    ; 8bpp 16x16 thrust sets: frame S lives in bank THRUST_BANK + S/32, at $A000 + (S%32)*256\n")
+    for name, (first, cnt) in info16.items():
+        o.append(f"    const ubyte {name}_FIRST = {first}\n    const ubyte {name}_FRAMES = {cnt}\n")
+    o.append("\n    ; sounds, indexed by id - SND_FIRST_ID (Maelstrom_Globals.h); len 0 = not in this set\n")
+    o.append(f"    const ubyte SND_FIRST_ID = {SND_FIRST_ID}\n    const ubyte SND_COUNT = {SND_LAST_ID - SND_FIRST_ID + 1}\n")
+    o.append(f"    const ubyte SND_FULL_RATE = {SND_FULL_RATE_REG}\n    const ubyte SND_LITE_RATE = {SND_LITE_RATE_REG}\n")
+    o.append(f"    const ubyte SND_FULL_BANK = {SND_FULL_BANK}\n    const ubyte SND_FULL_LAST = {full_last}\n")
+    o.append(f"    const ubyte SND_LITE_BANK = {SND_LITE_BANK}\n")
+    for name, tab in (("full", full_tab), ("lite", lite_tab)):
+        ids = range(SND_FIRST_ID, SND_LAST_ID + 1)
+        o.append(p8_array("ubyte", f"snd_{name}_bank", [tab.get(i, (0, 0, 0))[0] for i in ids]))
+        o.append(p8_array("uword", f"snd_{name}_addr", [tab.get(i, (0, 0, 0))[1] for i in ids], 10))
+        o.append(p8_array("uword", f"snd_{name}_len", [tab.get(i, (0, 0, 0))[2] for i in ids], 10))
+    o.append("\n    ; title images: name, screen column/row, size in 8x8 tiles\n")
+    o.append(f"    const ubyte IMAGE_PAL_FIRST = {IMAGE_PAL_FIRST}\n")
+    for name, col, row, wt, ht in image_info:
+        u = name.upper()
+        o.append(f"    const ubyte {u}_COL = {col}\n    const ubyte {u}_ROW = {row}\n")
+        o.append(f"    const ubyte {u}_W = {wt}\n    const ubyte {u}_H = {ht}\n")
+    o.append("\n    ; default high scores (the original Maelstrom-Scores file): 24-byte records of\n")
+    o.append("    ; name (15 screen codes + 0), score as 7 decimal digits, wave\n")
+    rec = bytearray()
+    for nm, wave, score in default_scores:
+        rec += to_screencodes(nm).ljust(16, b"\0")
+        rec += bytes(int(d) for d in f"{score:07d}")
+        rec.append(wave)
+    o.append(p8_array("ubyte", "default_scores", list(rec), 24))
+    o.append("\n    ; X16 keynum names, screen codes, for the controls screen\n")
+    names = []
+    for k in range(128):
+        names.append(KEY_NAMES.get(k, "key " + str(k)))
+    o.append("    str[128] keynames = [\n")
+    o.append(",\n".join("        sc:\"" + n + "\"" for n in names))
+    o.append("\n    ]\n")
+    o.append("\n    ; VERA palette slots of the original 20 star colours\n")
+    o.append(p8_array("ubyte", "star_colors", star_slots, 20))
+    o.append("\n    ; ship tables indexed by phase 0..47, from init.cpp (thrust/shot origins are 12.4 fixed point)\n")
+    o.append(p8_array("byte", "vel_h", [h for h, _ in vel]))
+    o.append(p8_array("byte", "vel_v", [v for _, v in vel]))
+    o.append(p8_array("word", "thrust_h", [h for h, _ in thr], 12))
+    o.append(p8_array("word", "thrust_v", [v for _, v in thr], 12))
+    o.append(p8_array("word", "shot_h", [h for h, _ in shot], 12))
+    o.append(p8_array("word", "shot_v", [v for _, v in shot], 12))
+    o.append("}\n")
+    with open(os.path.join(SRC, "assets.p8"), "w") as f:
+        f.write("".join(o))
+
+    with open(os.path.join(ROOT, "report.txt"), "w") as f:
+        f.write("\n".join(report) + "\n")
+    print("\n".join(report))
+
+
+if __name__ == "__main__":
+    main()

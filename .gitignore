@@ -1,0 +1,17 @@
+# build output
+bin/maelstrom.prg
+bin/maelstrom.asm
+bin/*.vice-mon-list
+bin/*.list
+
+# saved by the game when it runs
+bin/maelstrom.hi
+bin/maelstrom.cfg
+bin/MAELSTROM.HI
+bin/MAELSTROM.CFG
+
+# emulator dumps and other local files
+bin/dump*.bin
+report.txt
+*.zip
+__pycache__/

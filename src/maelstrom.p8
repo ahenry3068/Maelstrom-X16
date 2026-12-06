@@ -1,0 +1,435 @@
+; Maelstrom X16 -- a Commander X16 port of Maelstrom
+; Copyright (C) 2026 Anthony W. Henry. Written by Claude (Anthropic), directed by Anthony W. Henry.
+; Based on Maelstrom 3.0 (C) 1992-1994 Ambrosia Software, Inc. / Andrew Welch, GPL port by Sam Lantinga.
+;
+; This program is free software; you can redistribute it and/or modify it under the terms of the
+; GNU General Public License as published by the Free Software Foundation; version 2 of the License.
+; This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+; even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.
+;
+; Maelstrom for the Commander X16 -- milestone 3
+; 640x480: text/tile layer for stars and status, VERA sprites for everything else.
+; Game rules follow the original netlogic/ code (game.cpp, player.cpp, objects.h).
+;
+; Keys (remappable table in input.p8): Left/Right turn, Up thrust, Tab fire,
+; Space shield, P pause, Esc quit.
+
+%import textio
+%import diskio
+%import math
+%import strings
+%import sprites
+%import palette
+%import assets
+%import video
+%import input
+%import objects
+%import player
+%import sound
+%import scores
+%import screens
+%zeropage basicsafe
+
+main {
+    ; playfield in 12.4 fixed point (SPRITE_PRECISION 4); the status bar is the bottom 14 lines
+    const word PLAY_RIGHT = 640 * 16
+    const word PLAY_BOTTOM = (480 - 14) * 16
+
+    const ubyte MAX_STARS = 30
+    const ubyte STAR_DELAY = 15
+    const ubyte PLAY_ROWS = 58            ; text rows that are fully playfield (58*8 = 464)
+    const ubyte STATUS_ROW = 59
+
+    ubyte wave
+    ubyte when_done                       ; gWhenDone: delay after the last rock before the next wave
+    ubyte star_timer
+    const ubyte BOOM_MIN = 10             ; BOOM_MIN (20/FRAME_DELAY)
+    ubyte boom_delay                      ; gBoomDelay
+    ubyte next_boom                       ; gNextBoom
+    bool boom_phase                       ; gBoomPhase
+    bool paused
+    bool game_vram_dirty                  ; a title picture overwrote the rock/sprite VRAM
+
+    ; score as 7 decimal digits, most significant first
+    ubyte[7] score_d
+    uword next_life_tenk                  ; next extra life, in units of 10000 points
+
+    ; stars
+    ubyte[MAX_STARS] star_col
+    ubyte[MAX_STARS] star_row
+
+    ; what the status bar last showed, so it is only redrawn on change
+    bool score_dirty
+    ubyte shown_shield
+    ubyte shown_lives
+    uword shown_bonus
+
+    sub start() {
+        math.rndseed(cbm.RDTIM16(), $5a17)
+        if not load_assets() {
+            txt.print("asset load failed. run from the folder with pal.bin, rocks.s4, sprvram.bin,\n")
+            txt.print("spr8.bin, thr8.bin and spans.bin\n")
+            return
+        }
+        bool have_sound = sound.load()
+        input.load_config()
+        scores.load()
+        video.setup_screen()
+        if have_sound
+            sound.start()
+        player.init_sprites()
+        obj.clear_all()
+        input.install()
+
+        repeat {
+            when screens.title() {
+                screens.PLAY -> {
+                    prepare_game()
+                    play_game()
+                    screens.game_over()
+                }
+                screens.CONTROLS -> screens.controls()
+                screens.ZAP -> screens.zap()
+                screens.ABOUT -> screens.about()
+                screens.QUIT -> break
+            }
+        }
+
+        input.remove()
+        sound.stop()
+        video.restore_screen()
+        txt.print("thanks for playing maelstrom x16\n")
+    }
+
+    ; ---------------------------------------------------------------- loading
+
+    sub load_assets() -> bool {
+        txt.print("loading maelstrom data...\n")
+        if not diskio.vload_raw("pal.bin", 1, $fa00)
+            return false
+        if not diskio.vload_raw("rocks.s4", 0, $0000)
+            return false
+        if not diskio.vload_raw("sprvram.bin", 0, assets.SPRVRAM_BASE)
+            return false
+        cx16.rambank(assets.HIRAM_FIRST)
+        if diskio.load_raw("spr8.bin", $a000) == 0
+            return false
+        cx16.rambank(assets.THRUST_BANK)
+        if diskio.load_raw("thr8.bin", $a000) == 0
+            return false
+        cx16.rambank(assets.SPAN_BANK)
+        if diskio.load_raw("spans.bin", $a000) == 0
+            return false
+        return true
+    }
+
+    ; ---------------------------------------------------------------- game
+
+    sub prepare_game() {
+        ; put back what the title pictures overwrote
+        screens.hide_image()
+        if game_vram_dirty {
+            void diskio.vload_raw("rocks.s4", 0, $0000)
+            void diskio.vload_raw("sprvram.bin", 0, assets.SPRVRAM_BASE)
+            void diskio.vload_raw("pal.bin", 1, $fa00)
+            game_vram_dirty = false
+        }
+    }
+
+    sub play_game() {
+        ; NewGame()
+        ubyte i
+        for i in 0 to 6
+            score_d[i] = 0
+        next_life_tenk = 5                ; NEW_LIFE 50000
+        wave = 0
+        paused = false
+        star_timer = STAR_DELAY
+        video.clear_rows(0, 60)
+        init_stars()
+        draw_status_frame()
+        player.new_game()
+        next_wave()
+        input.set_mode(input.MODE_GAME)
+
+        repeat {
+            ; the original runs its logic every 2/60 s (FRAME_DELAY 2)
+            sys.waitvsync()
+            sys.waitvsync()
+            player.push_sprites()
+            obj.push_sprites()
+            sound.update()
+
+            if input.take(input.K_QUIT)
+                return
+            if input.take(input.K_PAUSE) {
+                paused = not paused
+                if paused
+                    video.put_centered(29, sc:"paused", assets.COLOR_WHITE)
+                else
+                    video.clear_rows(29, 1)
+            }
+            if paused
+                continue
+
+            ; the background boom, faster as rocks blow up (RunFrame)
+            next_boom--
+            if next_boom == 0 {
+                if boom_phase
+                    sound.play(sound.BOOM1, 0)
+                else
+                    sound.play(sound.BOOM2, 0)
+                boom_phase = not boom_phase
+                next_boom = boom_delay
+            }
+
+            player.update()
+            obj.update_all()
+            if not player.playing
+                return
+            housekeeping()
+        }
+    }
+
+    sub housekeeping() {
+        ; DoHouseKeeping(): stars, end of wave, status
+        star_timer--
+        if star_timer == 0 {
+            star_timer = STAR_DELAY
+            twinkle_star()
+        }
+        if obj.num_rocks == 0 {
+            if when_done == 0
+                when_done = player.DEAD_DELAY
+            else {
+                when_done--
+                if when_done == 0
+                    next_wave()
+            }
+        }
+        update_status()
+    }
+
+    sub next_wave() {
+        ; NextWave()
+        if wave != 0
+            do_bonus()
+        wave++
+        when_done = 0
+
+        ubyte temp = wave / 4
+        if temp < 1
+            temp = 1
+        ubyte new_roids = math.randrange(temp) + wave / 5 + 3
+
+        boom_delay = 30                   ; 60/FRAME_DELAY
+        next_boom = boom_delay
+        boom_phase = false
+
+        obj.clear_all()
+        player.new_wave()
+        player.hide_shots(player.MAX_SHOTS)
+        player.shots_shown = 0
+        draw_status_values()
+
+        repeat new_roids {
+            ; 1 in 10 would be a steel asteroid in the original: those come in a later milestone
+            obj.make_large_rock((math.randrangew(640) as word) * 16, 0)
+        }
+    }
+
+    sub do_bonus() {
+        ; DoBonus(): show the wave result and add the bonus to the score
+        obj.clear_all()
+        player.hide_all()
+        sound.halt_all()
+        sound.play(sound.RIFF, 6)
+
+        video.put_text(31, 25, sc:"wave ", assets.COLOR_WHITE)
+        video.put_number_left(36, 25, wave, 3, assets.COLOR_WHITE)
+        video.put_text(40, 25, sc:"completed.", assets.COLOR_WHITE)
+        video.put_text(31, 28, sc:"bonus score:", assets.COLOR_GREY)
+        wait_frames(3)
+        sound.play(sound.FUNK, 5)
+        video.put_number_left(44, 28, player.bonus, 5, assets.COLOR_WHITE)
+        wait_frames(30)
+        if player.bonus == 0 {
+            sound.play(sound.NO_BONUS, 5)
+            video.put_centered(31, sc:"try a little harder next time!", assets.COLOR_GREY)
+        } else if player.bonus > 10000 {
+            sound.play(sound.PRETTY_GOOD, 5)
+            video.put_centered(31, sc:"pretty good!", assets.COLOR_GREY)
+        }
+        wait_sound()
+
+        ; count the bonus into the score, 500 at a time
+        while player.bonus != 0 {
+            wait_sound()
+            sound.play(sound.BONK, 5)
+            if player.bonus >= 500 {
+                add_score(500)
+                player.bonus -= 500
+            } else {
+                add_score(player.bonus)
+                player.bonus = 0
+            }
+            video.put_number_left(44, 28, player.bonus, 5, assets.COLOR_WHITE)
+            update_status()
+            wait_frames(2)
+        }
+        wait_frames(60)
+        video.clear_rows(24, 9)
+        init_stars_redraw()
+    }
+
+    sub wait_frames(ubyte n) {
+        repeat n {
+            sys.waitvsync()
+            sys.waitvsync()
+            sound.update()
+        }
+    }
+
+    sub wait_sound() {
+        ; wait until every channel is quiet (at most 6 seconds)
+        ubyte limit = 180
+        while sound.playing(0) and limit != 0 {
+            wait_frames(1)
+            limit--
+        }
+    }
+
+    ; ---------------------------------------------------------------- score
+
+    sub add_score(uword pts) {
+        ; decimal add into score_d, then the extra life every 50000 points
+        ubyte carry = 0
+        ubyte idx
+        for idx in 6 downto 0 {
+            ubyte d = score_d[idx] + lsb(pts % 10) + carry
+            pts /= 10
+            if d >= 10 {
+                d -= 10
+                carry = 1
+            } else {
+                carry = 0
+            }
+            score_d[idx] = d
+        }
+        score_dirty = true
+        uword tenk = (score_d[0] as uword) * 100 + (score_d[1] as uword) * 10 + score_d[2]
+        if tenk >= next_life_tenk {
+            player.lives++
+            sound.play(sound.NEW_LIFE, 5)
+            next_life_tenk = (tenk / 5 + 1) * 5
+        }
+    }
+
+    ; ---------------------------------------------------------------- status bar
+
+    sub draw_status_frame() {
+        ; a line across the top of the status area, then the labels (game.cpp DrawStatus)
+        video.text_at(0, STATUS_ROW - 1)
+        repeat 80 {
+            cx16.VERA_DATA0 = video.CH_HLINE
+            cx16.VERA_DATA0 = assets.COLOR_GREY
+        }
+        video.put_text(1, STATUS_ROW, sc:"score:", assets.COLOR_GREY)
+        video.put_text(17, STATUS_ROW, sc:"shield:", assets.COLOR_GREY)
+        video.put_text(38, STATUS_ROW, sc:"wave:", assets.COLOR_GREY)
+        video.put_text(49, STATUS_ROW, sc:"lives:", assets.COLOR_GREY)
+        video.put_text(60, STATUS_ROW, sc:"bonus:", assets.COLOR_GREY)
+    }
+
+    sub draw_status_values() {
+        score_dirty = true
+        shown_shield = 255
+        shown_lives = 255
+        shown_bonus = $ffff
+        video.put_number_left(44, STATUS_ROW, wave, 3, assets.COLOR_WHITE)
+        update_status()
+    }
+
+    sub update_status() {
+        if score_dirty {
+            score_dirty = false
+            video.text_at(8, STATUS_ROW)
+            ubyte i
+            for i in 0 to 6 {
+                cx16.VERA_DATA0 = $30 + score_d[i]
+                cx16.VERA_DATA0 = assets.COLOR_WHITE
+            }
+        }
+        ubyte cells = lsb(player.shield_level * 10 / player.MAX_SHIELD)
+        if cells != shown_shield {
+            shown_shield = cells
+            video.text_at(25, STATUS_ROW)
+            ubyte c
+            for c in 0 to 9 {
+                cx16.VERA_DATA0 = video.CH_BLOCK
+                if c < cells
+                    cx16.VERA_DATA0 = assets.COLOR_WHITE
+                else
+                    cx16.VERA_DATA0 = assets.COLOR_DKGREY
+            }
+        }
+        if player.lives != shown_lives {
+            shown_lives = player.lives
+            video.put_number_left(56, STATUS_ROW, player.lives, 3, assets.COLOR_WHITE)
+        }
+        if player.bonus != shown_bonus {
+            shown_bonus = player.bonus
+            video.put_number_left(67, STATUS_ROW, player.bonus, 5, assets.COLOR_WHITE)
+        }
+    }
+
+    ; ---------------------------------------------------------------- stars
+
+    sub init_stars() {
+        ubyte i
+        for i in 0 to MAX_STARS-1
+            new_star(i)
+    }
+
+    sub init_stars_redraw() {
+        ; after clearing text rows: move every star, erasing whatever is left of the old one
+        ubyte i
+        for i in 0 to MAX_STARS-1 {
+            video.put_tile(star_col[i], star_row[i], video.CH_BLANK, 0)
+            new_star(i)
+        }
+    }
+
+    sub new_star(ubyte i) {
+        ; SetStar(): random spot in the playfield, random one of the 20 star colours
+        star_col[i] = math.randrange(80)
+        star_row[i] = math.randrange(PLAY_ROWS)
+        video.put_tile(star_col[i], star_row[i], video.STAR_GLYPH0 + (math.rnd() & 15),
+                       assets.star_colors[math.randrange(20)])
+    }
+
+    sub twinkle_star() {
+        ; TwinkleStars(): one random star moves somewhere else
+        ubyte i = math.randrange(MAX_STARS)
+        video.put_tile(star_col[i], star_row[i], video.CH_BLANK, 0)
+        new_star(i)
+    }
+
+    ; ---------------------------------------------------------------- wrap-around (Object::SetPos)
+
+    sub wrap_x(word x) -> word {
+        if x > PLAY_RIGHT
+            return x - PLAY_RIGHT
+        if x < 0
+            return x + PLAY_RIGHT
+        return x
+    }
+
+    sub wrap_y(word y) -> word {
+        if y > PLAY_BOTTOM
+            return y - PLAY_BOTTOM
+        if y < 0
+            return y + PLAY_BOTTOM
+        return y
+    }
+}
