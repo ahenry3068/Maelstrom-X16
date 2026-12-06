@@ -44,6 +44,16 @@ input {
     ; keypad 1-8 keynums, in order
     ubyte[8] keypad_digits = [93, 98, 103, 92, 97, 102, 91, 96]
 
+    sub level_of(ubyte k) -> ubyte {
+        ; 0-8 from the top row or the keypad, 255 if the key is not one of those
+        if k == KEY_0 or k == KEY_KP0
+            return 0
+        ubyte d = digit_of(k)
+        if d != 0
+            return d
+        return 255
+    }
+
     sub digit_of(ubyte k) -> ubyte {
         ; 1-8 from either the top row or the keypad, 0 if neither
         if k >= KEY_1 and k <= KEY_8

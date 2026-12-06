@@ -222,21 +222,18 @@ screens {
 
         ubyte choice = 0
         while choice == 0 {
-            when wait_menu_key() {
+            ubyte k = wait_menu_key()
+            when k {
                 input.KEY_P, input.KEY_ENTER, input.KEY_KP_ENTER -> choice = PLAY
                 input.KEY_C -> choice = CONTROLS
                 input.KEY_Z -> choice = ZAP
                 input.KEY_A -> choice = ABOUT
                 input.KEY_Q -> choice = QUIT
-                input.KEY_0, input.KEY_KP0 -> {
-                    if sound.volume != 0 {
-                        sound.set_volume(sound.volume - 1)
-                        changed_volume()
-                    }
-                }
-                input.KEY_8, input.KEY_KP8 -> {
-                    if sound.volume != 8 {
-                        sound.set_volume(sound.volume + 1)
+                else -> {
+                    ; SetSoundLevel(): 0-8 set the volume to that level
+                    ubyte level = input.level_of(k)
+                    if level != 255 {
+                        sound.set_volume(level)
                         changed_volume()
                     }
                 }
@@ -249,6 +246,7 @@ screens {
     sub changed_volume() {
         draw_volume()
         input.save_config()
+        sound.halt_id(sound.NEW_LIFE)
         sound.play(sound.NEW_LIFE, 5)
     }
 
