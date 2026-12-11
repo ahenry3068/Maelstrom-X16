@@ -125,9 +125,12 @@ video {
 
     sub restore_screen() {
         sprites.reset(1, 127)
-        cx16.VERA_L1_CONFIG &= %11110111
         cx16.VERA_DC_VIDEO &= %10111111         ; sprites off
-        cx16.VERA_L1_TILEBASE = $f8             ; KERNAL font, 8x8 tiles
+        ; the KERNAL's own text layer: setting the mode it thinks is already set does not
+        ; rewrite these, so put back its 128x64 map, 16-colour 1bpp and 8x8 font ourselves
+        cx16.VERA_L1_CONFIG = %01100000
+        cx16.VERA_L1_MAPBASE = $d8
+        cx16.VERA_L1_TILEBASE = $f8
         cx16.set_screen_mode(0)
         palette.set_default16()
         txt.clear_screen()
