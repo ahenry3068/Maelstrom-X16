@@ -134,15 +134,6 @@ screens {
             video.put_tile(col, r, assets.CH_BOX_V, color)
     }
 
-    sub underline(ubyte c1, ubyte c2, ubyte row) {
-        ; a line along the bottom of text cells: the original's underlined column heads
-        video.text_at(c1, row)
-        repeat c2 - c1 + 1 {
-            cx16.VERA_DATA0 = assets.CH_LINE_BOTTOM
-            cx16.VERA_DATA0 = assets.COLOR_YELLOW
-        }
-    }
-
     sub keycap(ubyte col, ubyte row, ubyte ch) {
         ; a key letter in reverse video, like the original's key icon (ch is ASCII)
         video.put_tile(col, row, ch | $80, assets.COLOR_YELLOW)
@@ -178,9 +169,9 @@ screens {
         video.put_text(9, 13, iso:"Name", assets.COLOR_YELLOW)
         video.put_text(31, 13, iso:"Score", assets.COLOR_YELLOW)
         video.put_text(39, 13, iso:"Wave", assets.COLOR_YELLOW)
-        underline(9, 12, 13)
-        underline(31, 35, 13)
-        underline(39, 42, 13)
+        hline(9, 12, 14, assets.COLOR_YELLOW)
+        hline(31, 35, 14, assets.COLOR_YELLOW)
+        hline(39, 42, 14, assets.COLOR_YELLOW)
         ubyte i
         for i in 0 to scores.NUM-1 {
             ubyte color = assets.COLOR_MIDGREY
